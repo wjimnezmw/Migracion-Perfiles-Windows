@@ -1,0 +1,24 @@
+# Registros de una copia real (rutas y nombres de archivos personales)
+Errores.txt
+
+# Secretos
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+
+# Copias y paquetes
+*.zip
+*.iso
+*copia*
+*Copia*
+*Copy*
+*BKP*
+*backup*
+
+# Sistema
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log
