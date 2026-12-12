@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 
 if (-not $script:VersionHerramienta) {
-    $script:VersionHerramienta = '1.0.8'
+    $script:VersionHerramienta = '2.0.8'
 }
 
 function Test-EsAdministrador {
@@ -93,6 +93,33 @@ function Test-NombreDominio {
     return $true
 }
 
+function Test-LetraDeUnidad {
+    param([string]$Letra)
+    if ([string]::IsNullOrEmpty($Letra) -or $Letra.Length -ne 1) { return $false }
+    $marca = $Letra.ToUpperInvariant()
+    return ($marca[0] -ge [char]'A' -and $marca[0] -le [char]'Z')
+}
+
+function Test-RutaUnc {
+    param([string]$Ruta)
+    if ([string]::IsNullOrEmpty($Ruta) -or $Ruta.Length -lt 5 -or $Ruta.Length -gt 260) { return $false }
+    if (-not $Ruta.StartsWith('\\')) { return $false }
+    if ($Ruta.IndexOf('/') -ge 0 -or $Ruta.IndexOf('|') -ge 0 -or $Ruta.IndexOf('"') -ge 0 -or $Ruta.IndexOf("'") -ge 0 -or $Ruta.IndexOf(';') -ge 0) { return $false }
+    if ($Ruta.IndexOf([char]10) -ge 0 -or $Ruta.IndexOf([char]13) -ge 0) { return $false }
+    $resto = $Ruta.Substring(2)
+    $corte = $resto.IndexOf('\')
+    if ($corte -lt 1 -or $corte -ge ($resto.Length - 1)) { return $false }
+    if ($resto.IndexOf('..') -ge 0) { return $false }
+    return $true
+}
+
+function Test-CuentaDeConexion {
+    param([string]$Cuenta)
+    if ([string]::IsNullOrEmpty($Cuenta)) { return $true }
+    if ($Cuenta.Length -gt 128) { return $false }
+    return $Cuenta -match '^[A-Za-z0-9][A-Za-z0-9 ._\-\\]*$'
+}
+
 function Test-RutaRelativaPermitida {
     param([string]$Ruta)
     if ([string]::IsNullOrEmpty($Ruta)) { return $false }
@@ -160,10 +187,24 @@ function Get-RutaCompleta {
     if ($trabajo.StartsWith('\\?\')) { $trabajo = $trabajo.Substring(4) }
     if ($trabajo.Length -ge 240) {
         if (-not [IO.Path]::IsPathRooted($trabajo)) { throw 'Falta la ruta.' }
-        return $trabajo.TrimEnd('\')
+        return (Restore-BarraDeRaiz -Ruta $trabajo)
     }
     $completa = [IO.Path]::GetFullPath($trabajo)
-    return $completa.TrimEnd('\')
+    return (Restore-BarraDeRaiz -Ruta $completa)
+}
+
+function Restore-BarraDeRaiz {
+    param([string]$Ruta)
+    if ([string]::IsNullOrEmpty($Ruta)) { throw 'Falta la ruta.' }
+    $raiz = [IO.Path]::GetPathRoot($Ruta)
+    $sinBarra = $Ruta.TrimEnd('\')
+    if (-not [string]::IsNullOrEmpty($raiz) -and $sinBarra -eq $raiz.TrimEnd('\')) {
+        if ($raiz.Length -ge 2 -and $raiz.Substring(1, 1) -eq ':') {
+            if ($raiz.EndsWith('\')) { return $raiz }
+            return ($raiz + '\')
+        }
+    }
+    return $sinBarra
 }
 
 function Test-RutaDeSistema {
@@ -180,15 +221,25 @@ function Test-HayReparseEnCadena {
     param([string]$Ruta)
     $actual = $Ruta
     while (-not [string]::IsNullOrEmpty($actual)) {
+        $raiz = ''
+        try { $raiz = [IO.Path]::GetPathRoot($actual) } catch { $raiz = '' }
+        $esRaiz = $false
+        if (-not [string]::IsNullOrEmpty($raiz) -and $actual.TrimEnd('\') -eq $raiz.TrimEnd('\')) { $esRaiz = $true }
+        $revisar = $actual
+        if ($esRaiz -and $raiz.Length -ge 2 -and $raiz.Substring(1, 1) -eq ':') {
+            if ($raiz.EndsWith('\')) { $revisar = $raiz } else { $revisar = $raiz + '\' }
+        }
         try {
-            if (Test-Path -LiteralPath $actual) {
-                $item = Get-Item -LiteralPath $actual -Force
+            if (Test-Path -LiteralPath $revisar) {
+                $item = Get-Item -LiteralPath $revisar -Force
                 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
             }
         } catch {
             # Sin permiso para inspeccionar esta carpeta. Se revisa la carpeta superior.
         }
-        $padre = Split-Path -Parent $actual
+        if ($esRaiz) { break }
+        $padre = ''
+        try { $padre = Split-Path -Parent $actual } catch { break }
         if ([string]::IsNullOrEmpty($padre) -or $padre -eq $actual) { break }
         $actual = $padre
     }
@@ -210,13 +261,25 @@ function Test-RutaPerfilOrigen {
     return $true
 }
 
+function Test-EsDiscoDeWindows {
+    param([string]$RutaCompleta)
+    $raizSistema = ''
+    try { $raizSistema = [IO.Path]::GetPathRoot((Get-RutaCompleta -Ruta $env:SystemRoot)) } catch { return $false }
+    if ([string]::IsNullOrEmpty($raizSistema)) { return $false }
+    $raiz = [IO.Path]::GetPathRoot($RutaCompleta)
+    if ([string]::IsNullOrEmpty($raiz)) { return $false }
+    return ($raiz.TrimEnd('\') -eq $raizSistema.TrimEnd('\'))
+}
+
 function Test-RutaPaquete {
     param([string]$Ruta)
     $completa = Get-RutaCompleta -Ruta $Ruta
     if (Test-RutaDeSistema -RutaCompleta $completa) { return $false }
     $raiz = [IO.Path]::GetPathRoot($completa)
     if ([string]::IsNullOrEmpty($raiz)) { return $false }
-    if ($completa.TrimEnd('\') -eq $raiz.TrimEnd('\')) { return $false }
+    if ($completa.TrimEnd('\') -eq $raiz.TrimEnd('\')) {
+        if (Test-EsDiscoDeWindows -RutaCompleta $completa) { return $false }
+    }
     if (Test-HayReparseEnCadena -Ruta $completa) { return $false }
     return $true
 }
@@ -231,9 +294,13 @@ function Join-RutaRelativa {
     }
     $actual = Get-RutaCompleta -Ruta $Raiz
     foreach ($parte in $Relativa.Split('/')) {
-        $actual = Join-Path $actual $parte
+        if ($actual.EndsWith('\')) { $actual = $actual + $parte }
+        else { $actual = $actual + '\' + $parte }
     }
-    $completa = Get-RutaCompleta -Ruta $actual
+    $completa = $actual
+    if ($actual.Length -lt 240) {
+        $completa = Get-RutaCompleta -Ruta $actual
+    }
     $raizCompleta = Get-RutaCompleta -Ruta $Raiz
     $prefijo = $raizCompleta + '\'
     if (-not $completa.StartsWith($prefijo, [StringComparison]::OrdinalIgnoreCase)) {
@@ -291,6 +358,23 @@ function Add-PrefijoLargo {
     return $Ruta
 }
 
+function Test-RutaExiste {
+    param([string]$Ruta)
+    if ([string]::IsNullOrEmpty($Ruta)) { return $false }
+    try {
+        if (Test-Path -LiteralPath $Ruta) { return $true }
+    } catch {
+        if (Test-AccesoDenegado -Excepcion $_.Exception) { return $true }
+    }
+    try {
+        [void][IO.File]::GetAttributes((Add-PrefijoLargo -Ruta $Ruta))
+        return $true
+    } catch {
+        if (Test-AccesoDenegado -Excepcion $_.Exception) { return $true }
+    }
+    return $false
+}
+
 function ConvertTo-Hex {
     param([byte[]]$Bytes)
     $sb = New-Object System.Text.StringBuilder
@@ -310,7 +394,12 @@ function Get-HashArchivo {
     param(
         [string]$Ruta,
         $AlCancelar,
-        $AlTick
+        $AlTick,
+        $AlAvance,
+        [int64]$HechoAntes = 0,
+        [int64]$TotalBytesAvance = 0,
+        [int64]$BytesArchivo = -1,
+        [string]$NombreAvance = ''
     )
     $sha = $null
     $entrada = $null
@@ -327,9 +416,12 @@ function Get-HashArchivo {
             [void]$sha.TransformBlock($buffer, 0, $leidos, $buffer, 0)
             $bytes += [int64]$leidos
             $desdeAviso += $leidos
-            if ($AlTick -and $desdeAviso -ge 8388608) {
-                & $AlTick
+            if ($desdeAviso -ge 8388608) {
                 $desdeAviso = 0
+                if ($AlAvance) {
+                    Update-AvanceCopia -AlAvance $AlAvance -Hecho $HechoAntes -Total $TotalBytesAvance -Leidos $bytes -Tamano $BytesArchivo -Nombre $NombreAvance -Comprobando
+                }
+                if ($AlTick) { & $AlTick }
             }
         }
         [void]$sha.TransformFinalBlock($buffer, 0, 0)
@@ -349,6 +441,19 @@ function Test-Cancelado {
     param($AlCancelar)
     if (-not $AlCancelar) { return $false }
     return [bool](& $AlCancelar)
+}
+
+function Test-AccesoDenegado {
+    param($Excepcion)
+    $actual = $Excepcion
+    $profundidad = 0
+    while ($actual -and $profundidad -lt 6) {
+        if ($actual -is [System.UnauthorizedAccessException]) { return $true }
+        if ($actual -is [System.ComponentModel.Win32Exception] -and [int]$actual.NativeErrorCode -eq 5) { return $true }
+        $actual = $actual.InnerException
+        $profundidad++
+    }
+    return $false
 }
 
 function Get-MotivoDeError {
@@ -373,102 +478,9 @@ function Get-MotivoDeError {
         $profundidad++
     }
     if ($codigo -eq 32 -or $codigo -eq 33) { return 'está abierto en otro programa' }
-    if ($codigo -eq 5) { return 'no hay permiso para leerlo' }
+    if ($codigo -eq 6001) { return 'está cifrado y no se puede copiar' }
     if ($codigo -eq 2 -or $codigo -eq 3) { return 'no se encontró' }
-    $texto = ''
-    try { $texto = [string]$Excepcion.Message } catch { $texto = '' }
-    if ($texto -match 'Acceso denegado|access is denied|est[aá] denegado') { return 'no hay permiso para leerlo' }
     return 'no se pudo copiar'
-}
-
-function Add-SidCuentaSiExiste {
-    param($Lista, [string]$Nombre)
-    if ([string]::IsNullOrEmpty($Nombre)) { return }
-    if ($Nombre.IndexOfAny([char[]]@(';', '|', '&', '<', '>', '"', '*')) -ge 0) { return }
-    try {
-        $cuenta = New-Object System.Security.Principal.NTAccount($Nombre)
-        $valor = [string]$cuenta.Translate([System.Security.Principal.SecurityIdentifier]).Value
-        if ([string]::IsNullOrEmpty($valor)) { return }
-        foreach ($item in @($Lista)) {
-            if ([string]$item -eq $valor) { return }
-        }
-        [void]$Lista.Add($valor)
-    } catch { }
-}
-
-function Get-SidsLecturaDeCopia {
-    if ($script:SidsLecturaCopia) { return @($script:SidsLecturaCopia) }
-    $lista = New-Object System.Collections.ArrayList
-    [void]$lista.Add('S-1-5-18')
-    [void]$lista.Add('S-1-5-32-544')
-    try {
-        $actual = [Security.Principal.WindowsIdentity]::GetCurrent()
-        $mio = [string]$actual.User.Value
-        if (-not [string]::IsNullOrEmpty($mio)) {
-            $yaMio = $false
-            foreach ($item in @($lista)) {
-                if ([string]$item -eq $mio) { $yaMio = $true; break }
-            }
-            if (-not $yaMio) { [void]$lista.Add($mio) }
-        }
-        $nombre = [string]$actual.Name
-        if (-not [string]::IsNullOrEmpty($nombre)) {
-            Add-SidCuentaSiExiste -Lista $lista -Nombre $nombre
-        }
-    } catch { }
-    Add-SidCuentaSiExiste -Lista $lista -Nombre 'mcvadmin'
-    Add-SidCuentaSiExiste -Lista $lista -Nombre 'MCVDOMAIN\mcvadmin'
-    try {
-        $union = Get-UnionDelEquipo
-        if ($union.EsDominio -and -not [string]::IsNullOrEmpty([string]$union.Nombre)) {
-            Add-SidCuentaSiExiste -Lista $lista -Nombre ([string]$union.Nombre + '\mcvadmin')
-        }
-    } catch { }
-    $script:SidsLecturaCopia = @($lista.ToArray())
-    return @($script:SidsLecturaCopia)
-}
-
-function Grant-PermisoDeCopia {
-    param([string]$Ruta)
-    if ([string]::IsNullOrEmpty($Ruta)) { return $false }
-    $completa = ''
-    try { $completa = Get-RutaCompleta -Ruta $Ruta } catch { return $false }
-    if (Test-RutaDeSistema -RutaCompleta $completa) { return $false }
-    if (Test-HayReparseEnCadena -Ruta $completa) { return $false }
-    if (-not (Test-Path -LiteralPath $completa)) { return $false }
-    $item = Get-Item -LiteralPath $completa -Force
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
-    $esDir = [bool]$item.PSIsContainer
-    try {
-        $acl = Get-Acl -LiteralPath $completa
-        $acl.SetAccessRuleProtection($true, $false)
-        foreach ($reglaVieja in @($acl.Access)) {
-            [void]$acl.RemoveAccessRule($reglaVieja)
-        }
-        $herencia = [System.Security.AccessControl.InheritanceFlags]::None
-        $propagacion = [System.Security.AccessControl.PropagationFlags]::None
-        if ($esDir) {
-            $herencia = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
-        }
-        $derechos = [System.Security.AccessControl.FileSystemRights]::Modify
-        $permitir = [System.Security.AccessControl.AccessControlType]::Allow
-        foreach ($sidTexto in @(Get-SidsLecturaDeCopia)) {
-            if ([string]::IsNullOrEmpty([string]$sidTexto)) { continue }
-            $sidObj = New-Object System.Security.Principal.SecurityIdentifier([string]$sidTexto)
-            $regla = New-Object System.Security.AccessControl.FileSystemAccessRule($sidObj, $derechos, $herencia, $propagacion, $permitir)
-            $acl.AddAccessRule($regla)
-        }
-        if ($esDir) {
-            $info = New-Object System.IO.DirectoryInfo($completa)
-            $info.SetAccessControl($acl)
-        } else {
-            $infoArchivo = New-Object System.IO.FileInfo($completa)
-            $infoArchivo.SetAccessControl($acl)
-        }
-        return $true
-    } catch {
-        return $false
-    }
 }
 
 function ConvertTo-TextoHtml {

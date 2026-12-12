@@ -38,7 +38,7 @@ Copia de carpetas del equipo $Equipo
 
 Aquí están Escritorio, Documentos, Descargas, Imágenes, Música y Vídeos de las personas elegidas.
 
-Lleva esta carpeta al equipo nuevo, ábrela con el mismo programa y elige "Este es el equipo nuevo".
+Lleva esta carpeta al equipo nuevo, ábrela con el mismo programa y elige "Equipo Nuevo".
 
 No borres esta carpeta hasta comprobar que cada persona vio sus archivos al entrar por primera vez.
 

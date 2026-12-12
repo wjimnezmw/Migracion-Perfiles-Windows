@@ -11,8 +11,23 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$script:VersionHerramienta = '1.0.8'
+# Al cambiar este número, anota la versión al final de Notas_de_version.md.
+$script:VersionHerramienta = '2.0.8'
 $script:RaizHerramienta = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+function Hide-ConsolaDeArranque {
+    try {
+        if (-not ('ConsolaNativa' -as [type])) {
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ConsolaNativa { [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); }'
+        }
+        $ventana = [ConsolaNativa]::GetConsoleWindow()
+        if ($ventana -ne [IntPtr]::Zero) { [void][ConsolaNativa]::ShowWindow($ventana, 0) }
+    } catch { }
+}
+
+if ([string]::IsNullOrEmpty($Accion.Trim())) {
+    Hide-ConsolaDeArranque
+}
 
 . (Join-Path $script:RaizHerramienta 'lib\Nativo.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Seguridad.ps1')
@@ -21,6 +36,8 @@ $script:RaizHerramienta = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $script:RaizHerramienta 'lib\Informe.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\PrimerIngreso.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Copia.ps1')
+. (Join-Path $script:RaizHerramienta 'lib\Inventario.ps1')
+. (Join-Path $script:RaizHerramienta 'lib\Notas.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Ventana.ps1')
 
 function Write-Uso {
@@ -64,19 +81,11 @@ if ($accionNormalizada -eq '') {
     if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
         $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $lista = @('-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path)
-        $proceso = Start-Process -FilePath $exe -ArgumentList $lista -WindowStyle Hidden -Wait -PassThru
+        $proceso = Start-Process -FilePath $exe -ArgumentList $lista -Wait -PassThru -WindowStyle Hidden
         exit $proceso.ExitCode
     }
-    try {
-        Show-Ventana
-        exit 0
-    } catch {
-        try {
-            Add-Type -AssemblyName System.Windows.Forms
-            [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Migración de perfiles') | Out-Null
-        } catch { }
-        exit 1
-    }
+    Show-Ventana
+    exit 0
 }
 
 try {

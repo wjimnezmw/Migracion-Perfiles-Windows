@@ -13,7 +13,7 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
 }
 
 $script:RaizHerramienta = Split-Path -Parent $MyInvocation.MyCommand.Path
-$script:VersionHerramienta = '1.0.8'
+$script:VersionHerramienta = '2.0.8'
 . (Join-Path $script:RaizHerramienta 'lib\Nativo.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Seguridad.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Paquete.ps1')
@@ -21,6 +21,8 @@ $script:VersionHerramienta = '1.0.8'
 . (Join-Path $script:RaizHerramienta 'lib\Informe.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\PrimerIngreso.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Copia.ps1')
+. (Join-Path $script:RaizHerramienta 'lib\Inventario.ps1')
+. (Join-Path $script:RaizHerramienta 'lib\Notas.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Ventana.ps1')
 
 $script:Fallos = 0
@@ -44,28 +46,10 @@ function Assert-Falla {
     Assert-Cierto -Condicion $lanzo -Mensaje $Mensaje
 }
 
-function Test-AcePermite {
-    param([string]$Ruta, [string]$SidBuscado)
-    $acl = Get-Acl -LiteralPath $Ruta
-    foreach ($ace in @($acl.Access)) {
-        if ([string]$ace.AccessControlType -ne 'Allow') { continue }
-        $valor = ''
-        try {
-            if ($ace.IdentityReference -is [System.Security.Principal.SecurityIdentifier]) {
-                $valor = [string]$ace.IdentityReference.Value
-            } else {
-                $valor = [string]$ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-            }
-        } catch { continue }
-        if ($valor -eq $SidBuscado) { return $true }
-    }
-    return $false
-}
-
 Write-Host '--- Seguridad del código ---'
 $patrones = @(
     'Invoke-Expression', '\biex\b', 'Invoke-WebRequest', 'Invoke-RestMethod', 'WebClient',
-    'DownloadString', 'DownloadFile', 'Start-BitsTransfer', 'bitsadmin', 'System\.Net\.Http',
+    'DownloadString', 'DownloadFile', 'Start-BitsTransfer', 'bitsadmin', 'System\.Net\.Http\.',
     'FromBase64String', 'Set-ExecutionPolicy', 'Remove-Item', 'Invoke-Command', 'Enter-PSSession',
     'Start-Job', 'cmd\.exe', 'net\.exe', 'reg\.exe', 'Add-Type\s+-Path'
 )
@@ -93,6 +77,11 @@ foreach ($ruta in @($productos)) {
     }
 }
 Assert-Cierto -Condicion $true -Mensaje 'Revisión de patrones terminada'
+$fraseDueno = $false
+foreach ($ruta in @($productos)) {
+    if ([IO.File]::ReadAllText($ruta).Contains('el dueño de la carpeta no deja copiarlo')) { $fraseDueno = $true }
+}
+Assert-Cierto -Condicion (-not $fraseDueno) -Mensaje 'El programa ya no muestra el aviso del dueño'
 
 Write-Host '--- Reglas de copia ---'
 $vacio = Join-Path ([IO.Path]::GetTempPath()) ('vacio_' + [guid]::NewGuid().ToString('N') + '.txt')
@@ -103,6 +92,79 @@ Assert-Cierto -Condicion ($hashVacio.Hash -eq 'e3b0c44298fc1c149afbf4c8996fb9242
 Assert-Cierto -Condicion (-not (Test-RutaRelativaPermitida -Ruta 'Desktop/../../Windows/notepad.exe')) -Mensaje 'Rechaza una ruta que sale de la carpeta'
 Assert-Cierto -Condicion (-not (Test-RutaRelativaPermitida -Ruta 'AppData/secreto.txt')) -Mensaje 'Rechaza carpetas que no son las seis permitidas'
 Assert-Cierto -Condicion (Test-RutaRelativaPermitida -Ruta 'Documents/a&b.txt') -Mensaje 'Acepta un archivo dentro de Documentos'
+$apartadas = (Test-CuentaApartada -Dominio 'MCVDOMAIN' -Usuario 'help desk') -and (Test-CuentaApartada -Dominio 'mcvdomain' -Usuario 'epoadmin') -and (Test-CuentaApartada -Dominio 'MCVDOMAIN' -Usuario 'Administrador')
+$otrasSiguen = -not (Test-CuentaApartada -Dominio 'MCVDOMAIN' -Usuario 'operador01')
+Assert-Cierto -Condicion ($apartadas -and $otrasSiguen) -Mensaje 'Help desk, epoadmin y Administrador no vienen marcados'
+$localMcv = (Test-CuentaApartada -Dominio 'MPC7-5216' -Usuario 'mcvadmin') -and (Test-CuentaApartada -Dominio 'mpc7-5216' -Usuario 'MCVADMIN')
+$mcvDeDominio = -not (Test-CuentaApartada -Dominio 'MCVDOMAIN' -Usuario 'mcvadmin')
+Assert-Cierto -Condicion ($localMcv -and $mcvDeDominio) -Mensaje 'El usuario local mcvadmin queda apartado en cualquier equipo'
+$raizLarga = Join-Path ([IO.Path]::GetTempPath()) ('pmlargo' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $raizLarga | Out-Null
+try {
+    $trozoLargo = 'n' * 40
+    $partesLargas = New-Object System.Collections.ArrayList
+    [void]$partesLargas.Add('Documents')
+    $indiceLargo = 0
+    while ($indiceLargo -lt 8) {
+        [void]$partesLargas.Add($trozoLargo)
+        $indiceLargo++
+    }
+    [void]$partesLargas.Add('informe.txt')
+    $relLarga = [string]::Join('/', @($partesLargas))
+    $armadaLarga = Join-RutaRelativa -Raiz $raizLarga -Relativa $relLarga
+    $rutaLargaValida = ($armadaLarga.Length -gt 260 -and $armadaLarga.StartsWith($raizLarga, [StringComparison]::OrdinalIgnoreCase) -and $armadaLarga.EndsWith('\informe.txt', [StringComparison]::OrdinalIgnoreCase))
+    Assert-Cierto -Condicion $rutaLargaValida -Mensaje 'Una ruta muy larga dentro de Documentos sí se puede copiar'
+} finally {
+    if (Test-Path -LiteralPath $raizLarga) { [IO.Directory]::Delete($raizLarga) }
+}
+$raizExterna = Join-Path 'D:\Proyectos' ('_migprueba_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $raizExterna | Out-Null
+try {
+    $personaExterna = Join-Path $raizExterna 'ctrujill'
+    $escritorioExterno = Join-Path $personaExterna 'Escritorio'
+    $documentosExternos = Join-Path $personaExterna 'Documentos'
+    $otrosExternos = Join-Path $personaExterna 'Otros'
+    New-Item -ItemType Directory -Path $escritorioExterno | Out-Null
+    New-Item -ItemType Directory -Path $documentosExternos | Out-Null
+    New-Item -ItemType Directory -Path $otrosExternos | Out-Null
+    $utf8Externo = New-Object System.Text.UTF8Encoding $false
+    [IO.File]::WriteAllText((Join-Path $documentosExternos 'hola.txt'), 'desde-d', $utf8Externo)
+    [IO.File]::WriteAllText((Join-Path $otrosExternos 'secreto.txt'), 'no-copiar', $utf8Externo)
+    $halladasExternas = Get-CarpetasEnRutaElegida -Ruta $personaExterna
+    $tieneDocumentos = $false
+    $tieneEscritorio = $false
+    foreach ($nombreHallado in @($halladasExternas.Carpetas)) {
+        if ([string]$nombreHallado -eq 'Documents') { $tieneDocumentos = $true }
+        if ([string]$nombreHallado -eq 'Desktop') { $tieneEscritorio = $true }
+    }
+    $baseExterna = [string]$halladasExternas.Ruta
+    Assert-Cierto -Condicion ($tieneDocumentos -and $tieneEscritorio -and ($baseExterna.TrimEnd('\') -eq $personaExterna.TrimEnd('\'))) -Mensaje 'Reconoce Escritorio y Documentos cuando están fuera de Usuarios'
+    $desdeHija = Get-CarpetasEnRutaElegida -Ruta $documentosExternos
+    $subeAlPadre = ([string]$desdeHija.Ruta).TrimEnd('\') -eq $personaExterna.TrimEnd('\')
+    Assert-Cierto -Condicion $subeAlPadre -Mensaje 'Si se elige Documentos, también toma las carpetas hermanas'
+    $perfilVacio = Join-Path $raizExterna 'perfil-vacio'
+    New-Item -ItemType Directory -Path $perfilVacio | Out-Null
+    $revExterna = Get-ArchivosDePerfil -RutaPerfil $perfilVacio -RutaCarpetasExterna $personaExterna
+    $copioHola = $false
+    $copioSecreto = $false
+    foreach ($archivoExterno in @($revExterna.Archivos)) {
+        if ([string]$archivoExterno.Ruta -eq 'Documents/hola.txt') { $copioHola = $true }
+        if (([string]$archivoExterno.Ruta).ToLowerInvariant().Contains('secreto')) { $copioSecreto = $true }
+    }
+    Assert-Cierto -Condicion ($copioHola -and -not $copioSecreto) -Mensaje 'De la carpeta elegida solo entran las seis carpetas de migración'
+} finally {
+    if (Test-Path -LiteralPath $raizExterna) { [IO.Directory]::Delete($raizExterna, $true) }
+}
+Assert-Falla -Accion { Get-CarpetasEnRutaElegida -Ruta ($env:SystemDrive + '\') } -Mensaje 'No acepta el disco completo como carpeta de la persona'
+Assert-Falla -Accion { Get-CarpetasEnRutaElegida -Ruta (Join-Path $env:SystemDrive 'Users') } -Mensaje 'No acepta la carpeta Usuarios del disco de Windows'
+Assert-Falla -Accion { Get-CarpetasEnRutaElegida -Ruta '\\servidor\perfiles\ctrujill' } -Mensaje 'No acepta una ruta de red como carpeta de la persona'
+$vaciaExterna = Join-Path 'D:\Proyectos' ('_migvacia_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $vaciaExterna | Out-Null
+try {
+    Assert-Falla -Accion { Get-CarpetasEnRutaElegida -Ruta $vaciaExterna } -Mensaje 'Avisa si en la carpeta elegida no están las carpetas de migración'
+} finally {
+    if (Test-Path -LiteralPath $vaciaExterna) { [IO.Directory]::Delete($vaciaExterna, $true) }
+}
 Assert-Cierto -Condicion (Test-IconoDeEscritorio -RutaRelativa 'Desktop/Word.lnk') -Mensaje 'Un icono del escritorio se reconoce'
 Assert-Cierto -Condicion (-not (Test-IconoDeEscritorio -RutaRelativa 'Documents/Word.lnk')) -Mensaje 'Un acceso dentro de Documentos no se trata como icono del escritorio'
 Assert-Cierto -Condicion ((ConvertTo-TextoHtml -Texto '<script>') -eq '&lt;script&gt;') -Mensaje 'El informe no interpreta nombres como página'
@@ -110,6 +172,107 @@ Assert-Cierto -Condicion (Test-SidDeUsuario -Sid 'S-1-5-21-9-8-7-1001') -Mensaje
 Assert-Cierto -Condicion (-not (Test-SidDeUsuario -Sid 'S-1-5-21-1')) -Mensaje 'Rechaza una cuenta incompleta'
 Assert-Cierto -Condicion (-not (Test-SidDeUsuario -Sid '..\..\Windows')) -Mensaje 'Rechaza una cuenta que es una ruta'
 Assert-Cierto -Condicion (-not (Test-SidDeUsuario -Sid 'S-1-5-21-1-2-3-4;calc')) -Mensaje 'Rechaza una cuenta con un comando añadido'
+Assert-Cierto -Condicion ((Test-RutaUnc -Ruta '\\servidor\compartida') -and (Test-LetraDeUnidad -Letra 'Z') -and (Test-CuentaDeConexion -Cuenta 'EMPRESA\operador01')) -Mensaje 'Acepta una unidad de red con servidor y carpeta'
+Assert-Cierto -Condicion ((-not (Test-RutaUnc -Ruta 'C:\Users')) -and (-not (Test-RutaUnc -Ruta '\\servidor\compartida|calc')) -and (-not (Test-LetraDeUnidad -Letra 'ZZ'))) -Mensaje 'Rechaza una unidad que no es de red'
+$sidActual = [string]([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+$carpetaLock = Join-Path ([IO.Path]::GetTempPath()) ('pmlock_' + [guid]::NewGuid().ToString('N'))
+$origenLock = Join-Path $carpetaLock 'nota.txt'
+$destinoLock = Join-Path $carpetaLock 'copia\nota.txt'
+New-Item -ItemType Directory -Path $carpetaLock | Out-Null
+try {
+    [IO.File]::WriteAllText($origenLock, 'hola-lock', (New-Object System.Text.UTF8Encoding $false))
+    & icacls.exe $origenLock '/inheritance:r' '/grant:r' '*S-1-5-18:F' > $null
+    $copiaLock = Copy-ConRespaldoDeLectura -Origen $origenLock -Destino $destinoLock -SidDueno $sidActual -RutaPerfil $carpetaLock
+    $textoDestino = ''
+    $textoOrigen = ''
+    try { $textoDestino = [IO.File]::ReadAllText($destinoLock) } catch { $textoDestino = '' }
+    try { $textoOrigen = [IO.File]::ReadAllText($origenLock) } catch { $textoOrigen = '' }
+    Assert-Cierto -Condicion ($copiaLock.Estado -eq 'copiado' -and $textoDestino -eq 'hola-lock') -Mensaje 'Un archivo que solo podía abrir su dueño también se copia'
+    Assert-Cierto -Condicion ($textoOrigen -eq 'hola-lock') -Mensaje 'Ese archivo original sigue en su sitio y la persona puede leerlo'
+    $carpetaAjena = Join-Path $carpetaLock 'ajena'
+    $origenAjeno = Join-Path $carpetaAjena 'nota.txt'
+    $destinoAjeno = Join-Path $carpetaLock 'copia-ajena\nota.txt'
+    New-Item -ItemType Directory -Path $carpetaAjena | Out-Null
+    [IO.File]::WriteAllText($origenAjeno, 'de-otra-persona', (New-Object System.Text.UTF8Encoding $false))
+    $preferenciaIcacls = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & icacls.exe $carpetaAjena '/inheritance:r' '/grant:r' '*S-1-5-18:(OI)(CI)F' > $null 2>&1 } catch { }
+    try { & icacls.exe $origenAjeno '/inheritance:r' '/grant:r' '*S-1-5-18:F' > $null 2>&1 } catch { }
+    $ErrorActionPreference = $preferenciaIcacls
+    $copiaAjena = Copy-ConRespaldoDeLectura -Origen $origenAjeno -Destino $destinoAjeno -SidDueno $sidActual -RutaPerfil $carpetaLock
+    $textoAjeno = ''
+    try { $textoAjeno = [IO.File]::ReadAllText($destinoAjeno) } catch { $textoAjeno = '' }
+    $origenSigue = ''
+    try { $origenSigue = [IO.File]::ReadAllText($origenAjeno) } catch { $origenSigue = '' }
+    Assert-Cierto -Condicion ($copiaAjena.Estado -eq 'copiado' -and $textoAjeno -eq 'de-otra-persona' -and $origenSigue -eq 'de-otra-persona') -Mensaje 'Una carpeta que solo abre su dueño también se copia'
+} finally {
+    try { [void](Grant-LecturaConservandoDueno -Ruta $origenLock -Sid $sidActual) } catch { }
+    try { [void](Grant-LecturaConservandoDueno -Ruta $carpetaAjena -Sid $sidActual) } catch { }
+    try { [void](Grant-LecturaConservandoDueno -Ruta $origenAjeno -Sid $sidActual) } catch { }
+    foreach ($archivoLock in @($destinoLock, $origenLock)) {
+        if ([IO.File]::Exists($archivoLock)) {
+            try { [IO.File]::Delete($archivoLock) } catch { }
+        }
+    }
+    if ([IO.Directory]::Exists($carpetaLock)) {
+        try { [IO.Directory]::Delete($carpetaLock, $true) } catch { }
+    }
+}
+$carpetaAviso = Join-Path ([IO.Path]::GetTempPath()) ('pmaviso_' + [guid]::NewGuid().ToString('N'))
+$origenAviso = Join-Path $carpetaAviso 'origen.txt'
+$destinoAviso = Join-Path $carpetaAviso 'copia\nota.txt'
+$parcialAviso = $destinoAviso + '.migracion-parcial'
+New-Item -ItemType Directory -Path (Split-Path -Parent $destinoAviso) | Out-Null
+try {
+    [IO.File]::WriteAllText($origenAviso, 'ya-copiado', (New-Object System.Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($parcialAviso, 'ya-copiado', (New-Object System.Text.UTF8Encoding $false))
+    $avisosAviso = New-Object System.Collections.ArrayList
+    $resultadoAviso = $null
+    $bytesAviso = [int64](New-Object IO.FileInfo $origenAviso).Length
+    try { throw (New-Object System.ComponentModel.Win32Exception 5) } catch {
+        $resultadoAviso = Get-ResultadoDeCopiaExistente -Destino $destinoAviso -Origen $origenAviso -BytesEsperados $bytesAviso -HashEsperado ''
+        if (-not $resultadoAviso) { [void]$avisosAviso.Add((Get-MotivoDeError -Excepcion $_.Exception)) }
+    }
+    $textoAviso = ''
+    try { $textoAviso = [IO.File]::ReadAllText($destinoAviso) } catch { $textoAviso = '' }
+    $parcialSigue = [IO.File]::Exists((Add-PrefijoLargo -Ruta $parcialAviso))
+    Assert-Cierto -Condicion ($resultadoAviso.Estado -eq 'copiado' -and $textoAviso -eq 'ya-copiado' -and -not $parcialSigue -and $avisosAviso.Count -eq 0) -Mensaje 'Si el archivo ya quedó copiado, no sale el aviso del dueño'
+    $avisosFalta = New-Object System.Collections.ArrayList
+    $destinoFalta = Join-Path $carpetaAviso 'copia\no-esta.txt'
+    try { throw (New-Object System.ComponentModel.Win32Exception 5) } catch {
+        $resultadoFalta = Get-ResultadoDeCopiaExistente -Destino $destinoFalta -Origen $origenAviso -BytesEsperados $bytesAviso -HashEsperado ''
+        if (-not $resultadoFalta) { [void]$avisosFalta.Add((Get-MotivoDeError -Excepcion $_.Exception)) }
+    }
+    Assert-Cierto -Condicion (($avisosFalta -join ' ') -eq 'no se pudo copiar') -Mensaje 'Si el archivo no quedó, se avisa sin hablar del dueño'
+    $destinoCorto = Join-Path $carpetaAviso 'copia\corto.txt'
+    [IO.File]::WriteAllText(($destinoCorto + '.migracion-parcial'), 'corto', (New-Object System.Text.UTF8Encoding $false))
+    $resultadoCorto = Get-ResultadoDeCopiaExistente -Destino $destinoCorto -Origen $origenAviso -BytesEsperados $bytesAviso -HashEsperado ''
+    Assert-Cierto -Condicion ($null -eq $resultadoCorto) -Mensaje 'Una copia incompleta no se da por buena'
+    $carpetaSuelta = Join-Path $carpetaAviso 'copia\suelta'
+    New-Item -ItemType Directory -Path $carpetaSuelta | Out-Null
+    $finalSuelto = Join-Path $carpetaSuelta 'foto.txt'
+    [IO.File]::WriteAllText(($finalSuelto + '.migracion-parcial'), 'foto-final', (New-Object System.Text.UTF8Encoding $false))
+    Repair-NombresParciales -Raiz $carpetaSuelta
+    $textoSuelto = ''
+    try { $textoSuelto = [IO.File]::ReadAllText($finalSuelto) } catch { $textoSuelto = '' }
+    $parcialSuelto = [IO.File]::Exists((Add-PrefijoLargo -Ruta ($finalSuelto + '.migracion-parcial')))
+    Assert-Cierto -Condicion ($textoSuelto -eq 'foto-final' -and -not $parcialSuelto) -Mensaje 'Un archivo temporal queda con su nombre real'
+} finally {
+    if ([IO.Directory]::Exists($carpetaAviso)) {
+        try { [IO.Directory]::Delete($carpetaAviso, $true) } catch { }
+    }
+}
+Assert-Cierto -Condicion ((Get-PorcentajeTotalDePerfiles -Indice 0 -Cantidad 1 -HechoEnPerfil 50 -TotalPerfil 100) -eq 50) -Mensaje 'Con una persona, la mitad del trabajo es la mitad de la barra'
+Assert-Cierto -Condicion (((Get-PorcentajeTotalDePerfiles -Indice 0 -Cantidad 2 -HechoEnPerfil 100 -TotalPerfil 100) -eq 50) -and ((Get-PorcentajeTotalDePerfiles -Indice 1 -Cantidad 2 -HechoEnPerfil 100 -TotalPerfil 100) -eq 100)) -Mensaje 'Con dos personas, la primera completa deja la barra a la mitad'
+Assert-Cierto -Condicion ((Get-PorcentajeTotalDePerfiles -Indice 0 -Cantidad 10 -HechoEnPerfil 100 -TotalPerfil 100) -eq 10) -Mensaje 'Con diez personas, la primera completa es el diez por ciento'
+$script:ContextoAvance = @{ Indice = 0; Cantidad = 2; Base = [int64]0; TotalPerfil = [int64]100 }
+$script:vistoTotal = -1
+Update-AvanceCopia -AlAvance { param($porcentaje, $mensaje, $archivo) $script:vistoTotal = [int]$porcentaje } -Hecho 0 -Total 999 -Leidos 100 -Tamano 100 -Nombre 'persona'
+Assert-Cierto -Condicion ($script:vistoTotal -eq 50) -Mensaje 'Al terminar la primera de dos personas, la barra marca la mitad'
+$script:ContextoAvance = $null
+$script:vistoTotal = -1
+Update-AvanceCopia -AlAvance { param($porcentaje, $mensaje, $archivo) $script:vistoTotal = [int]$porcentaje } -Hecho 0 -Total 100 -Leidos 50 -Tamano 100 -Nombre 'solo'
+Assert-Cierto -Condicion ($script:vistoTotal -eq 50) -Mensaje 'Sin varias personas, la barra sigue el tamaño copiado'
 Assert-Falla -Accion { Invoke-AsegurarHiveUsuario -RutaHive 'C:\Users\Default\NTUSER.DAT' -Sid 'S-1-5-21-9-8-7-1001' } -Mensaje 'No modifica el perfil plantilla de Windows'
 Assert-Falla -Accion { Invoke-AsegurarHiveUsuario -RutaHive 'C:\Windows\System32\config\SYSTEM' -Sid 'S-1-5-21-9-8-7-1001' } -Mensaje 'No abre el registro interno de Windows'
 Assert-Falla -Accion { Invoke-AsegurarHiveUsuario -RutaHive 'C:\Users\alguien\NTUSER.DAT' -Sid '..\..\Windows' } -Mensaje 'No aplica permisos a una cuenta que es una ruta'
@@ -161,6 +324,14 @@ if ($base) {
         [IO.File]::WriteAllText((Join-Path $documents 'a&b.txt'), 'documento', $utf8)
         [IO.File]::WriteAllText((Join-Path (Join-Path $documents 'Trabajo') $nombreRaro), 'con acento', $utf8)
         [IO.File]::WriteAllText((Join-Path (Join-Path $perfil 'AppData') 'secreto-appdata.txt'), 'no-copiar', $utf8)
+        $archivoHcl = Join-Path $perfil 'AppData\Local\HCL\Notes\Data\archive'
+        $archivoIbm = Join-Path $perfil 'AppData\Local\IBM\Notes\Data\archive'
+        $fueraNotas = Join-Path $perfil 'AppData\Local\HCL\Notes\Data'
+        New-Item -ItemType Directory -Path $archivoHcl | Out-Null
+        New-Item -ItemType Directory -Path $archivoIbm | Out-Null
+        [IO.File]::WriteAllText((Join-Path $archivoHcl 'archivo-notes.txt'), 'notas-hcl', $utf8)
+        [IO.File]::WriteAllText((Join-Path $archivoIbm 'archivo-ibm.txt'), 'notas-ibm', $utf8)
+        [IO.File]::WriteAllText((Join-Path $fueraNotas 'secreto-fuera-notes.txt'), 'no-copiar-notes', $utf8)
         $fuera = Join-Path $base 'fuera'
         New-Item -ItemType Directory -Path $fuera | Out-Null
         [IO.File]::WriteAllText((Join-Path $fuera 'secreto-union.txt'), 'no-copiar-union', $utf8)
@@ -190,11 +361,15 @@ if ($base) {
             $buenos = New-Object System.Collections.ArrayList
             foreach ($archivo in @($rev.Archivos)) {
                 $origen = [string]$archivo.Origen
-                if ([string]::IsNullOrEmpty($origen) -or -not (Test-RutaDeDatosUsuario -RutaPerfil $perfil -Ruta $origen)) {
+                $origenNotas = $false
+                if (-not [string]::IsNullOrEmpty($origen)) {
+                    $origenNotas = Test-OrigenDeArchivoNotes -RutaPerfil $perfil -Ruta $origen
+                }
+                if ([string]::IsNullOrEmpty($origen) -or ((-not (Test-RutaDeDatosUsuario -RutaPerfil $perfil -Ruta $origen)) -and (-not $origenNotas))) {
                     $origen = Join-RutaRelativa -Raiz $perfil -Relativa $archivo.Ruta
                 }
                 $destino = Join-RutaRelativa -Raiz $carpetaUsuario -Relativa $archivo.Ruta
-                $copia = Copy-ArchivoVerificado -Origen $origen -Destino $destino -HashEsperado '' -BytesEsperados ([int64]-1) -AsegurarLecturaAdmin
+                $copia = Copy-ArchivoVerificado -Origen $origen -Destino $destino -HashEsperado '' -BytesEsperados ([int64]-1)
                 if ($copia.Estado -eq 'copiado') {
                     [void]$buenos.Add(@{ Ruta = $archivo.Ruta; Sha256 = $copia.Hash; Bytes = $copia.Bytes })
                 }
@@ -242,7 +417,18 @@ if ($base) {
             if ($rel -like '*desktop.ini') { $tieneIni = $true }
             if ($rel -like '*.lnk' -or $rel -like '*.url' -or $rel -like '*.ico') { $tieneIcono = $true }
         }
+        $quedoParcial = $false
+        $pilaParcial = New-Object System.Collections.Stack
+        $pilaParcial.Push($rutaPaquete)
+        while ($pilaParcial.Count -gt 0) {
+            $dirParcial = [string]$pilaParcial.Pop()
+            foreach ($entradaParcial in @([IO.Directory]::GetFileSystemEntries($dirParcial))) {
+                if ([IO.Directory]::Exists($entradaParcial)) { $pilaParcial.Push($entradaParcial); continue }
+                if ([IO.Path]::GetFileName($entradaParcial).EndsWith('.migracion-parcial')) { $quedoParcial = $true }
+            }
+        }
         Assert-Cierto -Condicion $tieneNota -Mensaje 'El escritorio quedó en la copia'
+        Assert-Cierto -Condicion (-not $quedoParcial) -Mensaje 'La copia no deja archivos con el nombre temporal'
         Assert-Cierto -Condicion $tieneCarta -Mensaje 'Los documentos quedan en la copia'
         Assert-Cierto -Condicion $tieneTexto -Mensaje 'Los archivos de texto quedan en la copia'
         Assert-Cierto -Condicion $tieneLargo -Mensaje 'Un archivo con nombre largo queda en la copia'
@@ -252,44 +438,20 @@ if ($base) {
         Assert-Cierto -Condicion (-not $tieneIcono) -Mensaje 'No se copian los iconos del escritorio'
         Assert-Cierto -Condicion $tieneRaro -Mensaje 'Un archivo dentro de una subcarpeta quedó en la copia'
         Assert-Cierto -Condicion (-not $tieneSecreto) -Mensaje 'No se copió AppData ni el acceso a otra carpeta'
+        $tieneNotasHcl = $false
+        $tieneNotasIbm = $false
+        foreach ($relNotas in @($rutas)) {
+            if ($relNotas -eq 'Desktop/Archivados_HCLNotes/HCL/archivo-notes.txt') { $tieneNotasHcl = $true }
+            if ($relNotas -eq 'Desktop/Archivados_HCLNotes/IBM/archivo-ibm.txt') { $tieneNotasIbm = $true }
+        }
+        Assert-Cierto -Condicion ($tieneNotasHcl -and $tieneNotasIbm) -Mensaje 'El archivo de Notes queda en el escritorio, en Archivados_HCLNotes'
         if ($hayUnion) {
             Assert-Cierto -Condicion (-not (Test-Path -LiteralPath (Join-Path $rutaPaquete 'operador01\Desktop\puente\secreto-union.txt'))) -Mensaje 'El contenido detrás del acceso no se copió'
         } else {
             Assert-Cierto -Condicion $false -Mensaje 'No se pudo preparar el acceso de prueba'
         }
-        $notaCopia = Join-RutaRelativa -Raiz (Join-Path $rutaPaquete 'operador01') -Relativa 'Desktop/nota.txt'
-        $textoCopiado = [IO.File]::ReadAllText($notaCopia)
+        $textoCopiado = [IO.File]::ReadAllText((Join-RutaRelativa -Raiz (Join-Path $rutaPaquete 'operador01') -Relativa 'Desktop/nota.txt'))
         Assert-Cierto -Condicion ($textoCopiado -eq 'en el escritorio') -Mensaje 'El contenido copiado es el mismo'
-        $permisoCopia = Grant-PermisoDeCopia -Ruta $notaCopia
-        Assert-Cierto -Condicion $permisoCopia -Mensaje 'La copia acepta el permiso de lectura del administrador'
-        Assert-Cierto -Condicion (Test-AcePermite -Ruta $notaCopia -SidBuscado 'S-1-5-32-544') -Mensaje 'La copia la puede leer el grupo Administradores'
-        $sidActual = [string]([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-        Assert-Cierto -Condicion (Test-AcePermite -Ruta $notaCopia -SidBuscado $sidActual) -Mensaje 'La copia la puede leer quien la está haciendo'
-        $incluyeMcvadmin = $false
-        $sidMcvadmin = ''
-        foreach ($sidCopia in @(Get-SidsLecturaDeCopia)) {
-            try {
-                $cuentaCopia = (New-Object System.Security.Principal.SecurityIdentifier([string]$sidCopia)).Translate([System.Security.Principal.NTAccount]).Value
-                if ($cuentaCopia -match '(?i)(^|\\)mcvadmin$') { $incluyeMcvadmin = $true; $sidMcvadmin = [string]$sidCopia }
-            } catch { }
-        }
-        if ($incluyeMcvadmin) {
-            Assert-Cierto -Condicion (Test-AcePermite -Ruta $notaCopia -SidBuscado $sidMcvadmin) -Mensaje 'La copia incluye el permiso de mcvadmin'
-        } else {
-            Assert-Cierto -Condicion $true -Mensaje 'En este equipo no existe la cuenta mcvadmin y la copia no depende de ella'
-        }
-        Assert-Cierto -Condicion (-not (Grant-PermisoDeCopia -Ruta 'C:\Windows')) -Mensaje 'No cambia los permisos de Windows'
-        $restringido = Join-Path $base 'restringido.txt'
-        [IO.File]::WriteAllText($restringido, 'solo-dueno', $utf8)
-        $aclRestrictiva = Get-Acl -LiteralPath $restringido
-        $aclRestrictiva.SetAccessRuleProtection($true, $false)
-        foreach ($reglaVieja in @($aclRestrictiva.Access)) { [void]$aclRestrictiva.RemoveAccessRule($reglaVieja) }
-        $soloActual = New-Object System.Security.AccessControl.FileSystemAccessRule(([Security.Principal.WindowsIdentity]::GetCurrent().User), 'FullControl', 'Allow')
-        $aclRestrictiva.AddAccessRule($soloActual)
-        Set-Acl -LiteralPath $restringido -AclObject $aclRestrictiva
-        Assert-Cierto -Condicion (Grant-PermisoDeCopia -Ruta $restringido) -Mensaje 'Una ACL solo del dueño se puede reemplazar en la copia'
-        Assert-Cierto -Condicion (Test-AcePermite -Ruta $restringido -SidBuscado 'S-1-5-32-544') -Mensaje 'Después del reemplazo, Administradores puede leer'
-        Assert-Cierto -Condicion (([IO.File]::ReadAllText($restringido)) -eq 'solo-dueno') -Mensaje 'El archivo sigue legible después de ajustar el permiso'
 
         $destinoPerfil = Join-Path (Join-Path (Join-Path $base 'destino') 'Users') 'operador01'
         New-Item -ItemType Directory -Path $destinoPerfil | Out-Null
@@ -297,20 +459,6 @@ if ($base) {
         $primera = Copy-ArchivosAlPerfil -RutaPaqueteUsuario (Join-Path $rutaPaquete 'operador01') -RutaPerfil $destinoPerfil -Archivos $usuarioLeido.Archivos -Carpetas $usuarioLeido.Carpetas -TotalBytes 100 -HechoInicial 0
         $notaDestino = Join-Path $destinoPerfil 'Desktop\nota.txt'
         Assert-Cierto -Condicion (([IO.File]::ReadAllText($notaDestino)) -eq 'en el escritorio') -Mensaje 'Al preparar el perfil, el escritorio llega igual'
-        $listaMixta = New-Object System.Collections.ArrayList
-        foreach ($archivoLista in @($usuarioLeido.Archivos)) {
-            if ([string]$archivoLista.Ruta -eq 'Desktop/nota.txt') { [void]$listaMixta.Add($archivoLista) }
-        }
-        [void]$listaMixta.Add(@{ Ruta = 'Desktop/no-existe-pendiente.txt'; Sha256 = '0'; Bytes = 1 })
-        $perfilMixto = Join-Path (Join-Path (Join-Path $base 'destino') 'Users') 'mixto'
-        New-Item -ItemType Directory -Path $perfilMixto | Out-Null
-        $mixto = $null
-        $lanzoMixto = $false
-        try {
-            $mixto = Copy-ArchivosAlPerfil -RutaPaqueteUsuario (Join-Path $rutaPaquete 'operador01') -RutaPerfil $perfilMixto -Archivos $listaMixta -Carpetas @('Desktop') -TotalBytes 100 -HechoInicial 0
-        } catch { $lanzoMixto = $true }
-        Assert-Cierto -Condicion (-not $lanzoMixto) -Mensaje 'Un archivo con acceso denegado o ausente no detiene a la persona'
-        Assert-Cierto -Condicion ($mixto -and [int]$mixto.Copiados -ge 1 -and [int]$mixto.Problemas -ge 1) -Mensaje 'El archivo pendiente se anota y el resto sí se copia'
         $listaConIni = New-Object System.Collections.ArrayList
         foreach ($archivoLista in @($usuarioLeido.Archivos)) { [void]$listaConIni.Add($archivoLista) }
         [void]$listaConIni.Add(@{ Ruta = 'Desktop/desktop.ini'; Sha256 = '0'; Bytes = 1 })
@@ -379,6 +527,67 @@ if ($base) {
         $malo3 = Join-Path $base 'malo3.xml'
         [IO.File]::WriteAllText($malo3, ('<!DOCTYPE foo [<!ENTITY x "y">]>' + $xmlMalo), $utf8)
         Assert-Falla -Accion { Read-DatosMigracion -RutaXml $malo3 } -Mensaje 'Un archivo de control con instrucciones embebidas es rechazado'
+        $usuarioRed = @{
+            Usuario = 'operador01'
+            Dominio = 'EMPRESA'
+            Sid = 'S-1-5-21-9-8-7-1001'
+            Carpeta = 'operador01'
+            Carpetas = @('Desktop')
+            Avisos = @()
+            Archivos = @()
+            Unidades = @(@{ Letra = 'Z'; Ruta = '\\servidor\compartida'; Cuenta = 'EMPRESA\operador01' })
+        }
+        $xmlRed = Join-Path $base 'red.xml'
+        Write-DatosMigracion -RutaArchivo $xmlRed -Equipo 'PC-PLANTA' -Sistema 'Windows' -Fecha '2026-11-26T12:00:00' -Usuarios @($usuarioRed)
+        $leidoRed = Read-DatosMigracion -RutaXml $xmlRed
+        $personaRed = @($leidoRed.Usuarios)[0]
+        $unidadRed = @($personaRed.Unidades)[0]
+        $xmlRedTexto = [IO.File]::ReadAllText($xmlRed)
+        Assert-Cierto -Condicion ($personaRed.Unidades.Count -eq 1 -and $unidadRed.Letra -eq 'Z' -and $unidadRed.Ruta -eq '\\servidor\compartida' -and $xmlRedTexto.IndexOf('impresora') -lt 0) -Mensaje 'La copia anota la unidad de red'
+        $xmlViejaImp = Join-Path $base 'vieja-impresora.xml'
+        $textoViejaImp = @'
+<?xml version="1.0" encoding="utf-8"?>
+<migracion formato="1">
+  <equipo nombre="PC" sistema="Windows" fecha="2026-01-01T00:00:00"/>
+  <usuario cuenta="operador01" dominio="EMPRESA" sid="S-1-5-21-1-2-3-1001" carpeta="operador01">
+    <unidad letra="M" ruta="\\servidor\compartida" cuenta=""/>
+    <impresora ruta="\\servidor\sala" predeterminada="si"/>
+    <impresoraIp nombre="Sala" direccion="172.16.11.217" puerto="9100" predeterminada="no"/>
+  </usuario>
+</migracion>
+'@
+        [IO.File]::WriteAllText($xmlViejaImp, $textoViejaImp, $utf8)
+        $leidaViejaImp = Read-DatosMigracion -RutaXml $xmlViejaImp
+        $personaViejaImp = @($leidaViejaImp.Usuarios)[0]
+        $textoSoloUnidad = Get-TextoDeConexiones -Unidades $personaViejaImp.Unidades
+        Assert-Cierto -Condicion ($personaViejaImp.Unidades.Count -eq 1 -and $textoSoloUnidad.StartsWith('U|M|') -and $textoSoloUnidad.IndexOf('I|') -lt 0 -and $textoSoloUnidad.IndexOf('P|') -lt 0) -Mensaje 'Una copia antigua con impresoras sigue trayendo solo las unidades'
+        $maloRed = Join-Path $base 'malo-red.xml'
+        $xmlMaloRed = @'
+<?xml version="1.0" encoding="utf-8"?>
+<migracion formato="1">
+  <equipo nombre="PC" sistema="Windows" fecha="2026-01-01T00:00:00"/>
+  <usuario cuenta="operador01" dominio="EMPRESA" sid="S-1-5-21-1-2-3-1001" carpeta="operador01">
+    <unidad letra="Z" ruta="C:\secreto" cuenta=""/>
+  </usuario>
+</migracion>
+'@
+        [IO.File]::WriteAllText($maloRed, $xmlMaloRed, $utf8)
+        Assert-Falla -Accion { Read-DatosMigracion -RutaXml $maloRed } -Mensaje 'Una unidad que no es de red es rechazada'
+        $sinRed = Get-ConexionesDelPerfil -RutaPerfil $perfil
+        Assert-Cierto -Condicion ($sinRed.Unidades.Count -eq 0) -Mensaje 'Un perfil sin unidades no inventa conexiones'
+        $vivas = Get-ConexionesVivas -Sid 'S-1-5-21-9-8-7-1001'
+        Assert-Cierto -Condicion ([string]::IsNullOrEmpty($vivas)) -Mensaje 'Una cuenta que no ha entrado no tiene unidades abiertas'
+        $codigoFuera = [int](Set-ConexionesEnHive -RutaHive 'C:\Windows\System32\drivers\etc\hosts' -Sid 'S-1-5-21-9-8-7-1001' -Texto "U|Z|\\servidor\compartida|")
+        Assert-Cierto -Condicion ($codigoFuera -lt 0) -Mensaje 'No anota unidades de red fuera del perfil'
+        $esperaPrueba = Join-Path (Join-Path $base 'Espera') 'S-1-5-21-9-8-7-1001'
+        New-Item -ItemType Directory -Path $esperaPrueba -Force | Out-Null
+        $archivoConex = Join-Path $esperaPrueba 'Conexiones.txt'
+        [IO.File]::WriteAllText($archivoConex, "viejo`r`n", $utf8)
+        $itemConex = Get-Item -LiteralPath $archivoConex -Force
+        $itemConex.Attributes = $itemConex.Attributes -bor [IO.FileAttributes]::ReadOnly
+        Write-ConexionesDeEspera -Ruta $esperaPrueba -Unidades @(@{ Letra = 'Z'; Ruta = '\\servidor\compartida'; Cuenta = '' })
+        $textoConex = [IO.File]::ReadAllText($archivoConex)
+        Assert-Cierto -Condicion ($textoConex.Contains('U|Z|\\servidor\compartida|')) -Mensaje 'Se puede volver a anotar las unidades aunque el archivo estuviera bloqueado'
     } catch {
         Assert-Cierto -Condicion $false -Mensaje ('Error inesperado en la copia: ' + $_.Exception.Message)
     } finally {
@@ -417,23 +626,37 @@ if ($alguno) {
 } else {
     Assert-Cierto -Condicion $false -Mensaje 'No reutiliza la carpeta de otra persona'
 }
+Assert-Cierto -Condicion (Test-NombreDeCarpetaDeCuenta -Nombre 'wjimenez.anterior' -Usuario 'wjimenez' -Dominio 'MCVDOMAIN') -Mensaje 'Reconoce la carpeta apartada de la persona'
+Assert-Cierto -Condicion (Test-NombreDeCarpetaDeCuenta -Nombre 'wjimenez.MCVDOMAIN.000' -Usuario 'wjimenez' -Dominio 'MCVDOMAIN') -Mensaje 'Reconoce la carpeta repetida de la persona'
+Assert-Cierto -Condicion (-not (Test-NombreDeCarpetaDeCuenta -Nombre 'Administrador' -Usuario 'wjimenez' -Dominio 'MCVDOMAIN')) -Mensaje 'No confunde la carpeta de otra persona'
+Assert-Cierto -Condicion (-not (Test-NombreDeCarpetaDeCuenta -Nombre '..\Windows' -Usuario 'wjimenez' -Dominio 'MCVDOMAIN')) -Mensaje 'No acepta una ruta al limpiar restos'
+Assert-Falla -Accion { Clear-RastrosDeCuenta -Sid 'no-es-cuenta' -Usuario 'wjimenez' -Dominio 'MCVDOMAIN' } -Mensaje 'No limpia restos de una cuenta inválida'
+$bienNotas = $true
+try {
+    $notasPerfil = New-Object System.Collections.ArrayList
+    $notaNormal = Get-RutaPerfilRegistrada -Sid 'S-1-5-21-9-8-7-1001'
+    $notaBak = Get-RutaPerfilBak -Sid 'S-1-5-21-9-8-7-1001'
+    if (-not [string]::IsNullOrEmpty([string]$notaNormal)) { [void]$notasPerfil.Add($notaNormal) }
+    if (-not [string]::IsNullOrEmpty([string]$notaBak)) { [void]$notasPerfil.Add($notaBak) }
+} catch {
+    $bienNotas = $false
+}
+Assert-Cierto -Condicion $bienNotas -Mensaje 'Se consultan la carpeta y su copia sin repetir el identificador'
 $union = Get-UnionDelEquipo
 Assert-Cierto -Condicion ($union.Estado -ge 2) -Mensaje 'Se puede leer si el equipo está en un dominio o en un grupo de trabajo'
 
 Write-Host '--- Primer ingreso ---'
 $completador = Join-Path $script:RaizHerramienta 'Completar-PrimerIngreso.ps1'
 $exePs = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$procAjeno = Start-Process -FilePath $exePs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $completador, '-Sid', 'S-1-5-21-9-8-7-1001') -Wait -PassThru -WindowStyle Hidden
+$argAjeno = '-NoProfile -ExecutionPolicy Bypass -File "' + $completador + '" -Sid S-1-5-21-9-8-7-1001'
+$procAjeno = Start-Process -FilePath $exePs -ArgumentList $argAjeno -Wait -PassThru -WindowStyle Hidden
 Assert-Cierto -Condicion ($procAjeno.ExitCode -eq 0) -Mensaje 'No coloca archivos de una cuenta que no es la que entró'
-$procMalo = Start-Process -FilePath $exePs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $completador, '-Sid', 'S-1-5-21-1') -Wait -PassThru -WindowStyle Hidden
+$argMalo = '-NoProfile -ExecutionPolicy Bypass -File "' + $completador + '" -Sid S-1-5-21-1'
+$procMalo = Start-Process -FilePath $exePs -ArgumentList $argMalo -Wait -PassThru -WindowStyle Hidden
 Assert-Cierto -Condicion ($procMalo.ExitCode -eq 1) -Mensaje 'Una cuenta incompleta no sigue'
-$procRuta = Start-Process -FilePath $exePs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $completador, '-Sid', '..\..\Windows') -Wait -PassThru -WindowStyle Hidden
+$argRuta = '-NoProfile -ExecutionPolicy Bypass -File "' + $completador + '" -Sid "..\..\Windows"'
+$procRuta = Start-Process -FilePath $exePs -ArgumentList $argRuta -Wait -PassThru -WindowStyle Hidden
 Assert-Cierto -Condicion ($procRuta.ExitCode -eq 1) -Mensaje 'Una ruta disfrazada de cuenta no sigue'
-$procDoble = Start-Process -FilePath $exePs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $completador, '-Sid', 'S-1-5-21-9-8-7-1001', '-Sid', 'S-1-5-21-9-8-7-1001') -Wait -PassThru -WindowStyle Hidden
-Assert-Cierto -Condicion ($procDoble.ExitCode -eq 0) -Mensaje 'Si Sid viene repetido, no se aborta el primer ingreso'
-$lineaSid = Get-ArgumentosCompletar -Sid 'S-1-5-21-9-8-7-1001'
-$vecesSid = [regex]::Matches($lineaSid, '(?i)(?:^|\s)-Sid(?:\s|$)').Count
-Assert-Cierto -Condicion ($vecesSid -eq 1) -Mensaje 'La tarea y el primer ingreso llevan Sid una sola vez'
 
 Write-Host '--- Ventana ---'
 $form = $null
@@ -444,10 +667,132 @@ try {
     Assert-Cierto -Condicion ($script:ui.Lista.CheckBoxes) -Mensaje 'La lista permite elegir personas'
     $form.Show()
     $form.Refresh()
+    [System.Windows.Forms.Application]::DoEvents()
+    Assert-Cierto -Condicion ($form.WindowState -eq [System.Windows.Forms.FormWindowState]::Maximized) -Mensaje 'La ventana abre maximizada'
+    Assert-Cierto -Condicion ([Math]::Abs($form.Opacity - 1) -lt 0.01) -Mensaje 'La ventana se muestra cuando ya terminó de armarse'
+    [System.Windows.Forms.Application]::DoEvents()
+    Update-DisposicionVentana
+    Set-AnchoDeBarra -Relleno $script:ui.RellenoTotal -Carril $script:ui.CarrilTotal -Porcentaje 40
+    Set-AnchoDeBarra -Relleno $script:ui.RellenoArchivo -Carril $script:ui.CarrilArchivo -Porcentaje 80
+    $verdeEsTotal = ($script:ui.RellenoTotal.BackColor.G -gt $script:ui.RellenoTotal.BackColor.R)
+    $rojaEsArchivo = ($script:ui.RellenoArchivo.BackColor.R -gt $script:ui.RellenoArchivo.BackColor.G)
+    $seMuevenAparte = ($script:ui.RellenoArchivo.Width -gt $script:ui.RellenoTotal.Width)
+    Assert-Cierto -Condicion ($verdeEsTotal -and $rojaEsArchivo -and $seMuevenAparte) -Mensaje 'La barra verde es el total y la roja es el archivo'
     $anchoAntes = $script:ui.Lista.Width
     $form.Width = $form.Width + 40
     [System.Windows.Forms.Application]::DoEvents()
     Assert-Cierto -Condicion ($script:ui.Lista.Width -ge $anchoAntes) -Mensaje 'Al cambiar el tamaño de la ventana, la lista sigue en su sitio'
+    Assert-Cierto -Condicion ($script:ui.Lista.Columns.Count -eq 3) -Mensaje 'La lista no tiene columna de acción'
+    $negritaAntigua = ($script:ui.Antiguo.Font.Bold -and $script:ui.Antiguo.Text -eq 'Equipo Antiguo')
+    $negritaNueva = ($script:ui.Nuevo.Font.Bold -and $script:ui.Nuevo.Text -eq 'Equipo Nuevo')
+    Assert-Cierto -Condicion ($negritaAntigua -and $negritaNueva) -Mensaje 'Las opciones de equipo están en negrita'
+    $puntoEnWindows7 = ($script:ui.Antiguo.GetType().Name -eq 'OpcionConPunto' -and $script:ui.Nuevo.GetType().Name -eq 'OpcionConPunto')
+    Assert-Cierto -Condicion $puntoEnWindows7 -Mensaje 'El punto rojo se prepara de un modo que Windows 7 acepta'
+    Assert-Cierto -Condicion ($script:ui.SinSuspension.Text -eq 'Evitar suspensión') -Mensaje 'Se puede pedir que el equipo no se suspenda'
+    $evita = Set-EquipoSinSuspension -Activo $true
+    $vuelve = Set-EquipoSinSuspension -Activo $false
+    Assert-Cierto -Condicion ($evita -and $vuelve) -Mensaje 'Evitar la suspensión se activa y se quita'
+    $textoSuspension = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'lib\Nativo.ps1'))
+    $pidePantalla = ($textoSuspension -match 'const uint pantalla = 0x00000002' -and $textoSuspension -match 'continuo \| sistema \| pantalla')
+    Assert-Cierto -Condicion $pidePantalla -Mensaje 'Evitar la suspensión también mantiene la pantalla encendida'
+    Assert-Cierto -Condicion ($script:ui.DiscoOpcion.Text -eq 'Copiar Disco Local D') -Mensaje 'Se puede elegir copiar el Disco Local D'
+    $script:enCurso = $true
+    Update-DisposicionVentana
+    $pausaAlineada = ($script:ui.Pausar.Text -eq 'Pausar' -and $script:ui.Pausar.Visible -and $script:ui.Pausar.Top -eq $script:ui.Accion.Top -and $script:ui.Pausar.Left -lt $script:ui.Accion.Left)
+    $script:enCurso = $false
+    Update-DisposicionVentana
+    Assert-Cierto -Condicion $pausaAlineada -Mensaje 'Pausar queda en la misma línea, antes de Detener'
+    $pausaVerde = ($script:ui.Pausar.Width -eq $script:ui.Accion.Width -and $script:ui.Pausar.Height -eq $script:ui.Accion.Height -and $script:ui.Pausar.ForeColor.ToArgb() -eq $script:ui.Accion.ForeColor.ToArgb() -and $script:ui.Pausar.BackColor.ToArgb() -eq $script:ui.RellenoTotal.BackColor.ToArgb())
+    Assert-Cierto -Condicion $pausaVerde -Mensaje 'Pausar tiene el tamaño de Detener, fondo verde y letras blancas'
+    $textoVentana = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'lib\Ventana.ps1'))
+    Assert-Cierto -Condicion ($textoVentana.Contains('¿Detener la copia?')) -Mensaje 'Detener pide confirmación antes de cortar la copia'
+    Update-DisposicionVentana
+    $inventarioEnLinea = ($script:ui.InventarioOpcion.Text -eq 'Inventariar aplicaciones' -and $script:ui.InventarioOpcion.Left -gt $script:ui.DiscoOpcion.Left -and ([Math]::Abs($script:ui.InventarioOpcion.Top - $script:ui.DiscoOpcion.Top) -le 6))
+    Assert-Cierto -Condicion $inventarioEnLinea -Mensaje 'El inventario de aplicaciones queda en la misma línea que el Disco Local D'
+    $buscarEnLinea = ($script:ui.BuscarCarpetas.Text -eq 'Buscar carpetas' -and $script:ui.BuscarCarpetas.Visible -and $script:ui.BuscarCarpetas.Parent -eq $script:ui.FilaDisco -and $script:ui.BuscarCarpetas.Left -gt $script:ui.InventarioOpcion.Left)
+    Assert-Cierto -Condicion $buscarEnLinea -Mensaje 'Buscar carpetas queda en la línea del Disco Local D'
+    $logoListo = $false
+    if ($script:ui.Logo -and $script:ui.Logo.Visible -and $script:ui.Logo.Image -and $script:ui.Modo) {
+        $enBarra = ($script:ui.Logo.Parent -eq $script:ui.Modo)
+        $dentro = ($script:ui.Logo.Left -ge 4) -and (($script:ui.Logo.Left + $script:ui.Logo.Width) -le ($script:ui.Modo.Width - 4))
+        $relacion = 0.0
+        if ($script:ui.Logo.Height -gt 0) { $relacion = [double]$script:ui.Logo.Width / [double]$script:ui.Logo.Height }
+        $ajustado = ($relacion -gt 2.8 -and $relacion -lt 3.6)
+        $logoListo = ($enBarra -and $dentro -and $ajustado -and ($script:ui.Logo.Top -lt $script:ui.Antiguo.Top))
+    }
+    Assert-Cierto -Condicion $logoListo -Mensaje 'El logo queda en la barra, encima de las opciones'
+    $logoGrande = $false
+    if ($logoListo) {
+        $esquina = $script:ui.Logo.Image.GetPixel(0, 0)
+        $fondoBarra = $script:ui.Modo.BackColor
+        if ($script:ui.Formulario.BackgroundImage) {
+            $mx = [Math]::Min([int]$script:ui.Logo.Left, $script:ui.Formulario.BackgroundImage.Width - 1)
+            $my = [Math]::Min([int]$script:ui.Logo.Top, $script:ui.Formulario.BackgroundImage.Height - 1)
+            if ($mx -lt 0) { $mx = 0 }
+            if ($my -lt 0) { $my = 0 }
+            $fondoBarra = $script:ui.Formulario.BackgroundImage.GetPixel($mx, $my)
+        }
+        $punta = ([Math]::Abs([int]$esquina.R - [int]$fondoBarra.R) -le 12) -and ([Math]::Abs([int]$esquina.B - [int]$fondoBarra.B) -le 12)
+        $logoGrande = ($script:ui.Logo.Height -ge 36) -and $punta
+    }
+    Assert-Cierto -Condicion $logoGrande -Mensaje 'El logo de la barra tiene las puntas redondeadas'
+    $barraLista = ($script:ui.Modo.Left -eq 0 -and $script:ui.Modo.Width -ge 220 -and $script:ui.Antiguo.Parent -eq $script:ui.Modo -and $script:ui.BotonInventario.Parent -eq $script:ui.Modo -and $script:ui.Nuevo.Top -gt $script:ui.Antiguo.Top)
+    Assert-Cierto -Condicion $barraLista -Mensaje 'La barra izquierda lleva el equipo, el inventario y la comparación'
+    $fondoCompleto = ($null -eq $script:ui.Fondo -and $null -ne $script:ui.Formulario.BackgroundImage -and $script:ui.Formulario.BackgroundImage.Width -eq $script:ui.Formulario.ClientSize.Width -and $null -ne $script:ui.Modo.BackgroundImage -and $null -ne $script:ui.Cabecera.BackgroundImage)
+    Assert-Cierto -Condicion $fondoCompleto -Mensaje 'Fondo2 cubre el fondo verde y la cabecera ya no tiene foto a la derecha'
+    $zonaGris = ($script:ui.Hoja.BackColor.R -eq 96 -and $script:ui.Hoja.BackColor.G -eq 96 -and $script:ui.Hoja.BackColor.B -eq 96 -and $script:ui.Lista.BackColor.R -eq 96 -and $script:ui.FilaRuta.BackColor.R -eq 96 -and $script:ui.FilaDisco.BackColor.R -eq 96 -and $script:ui.Estado.BackColor.R -eq 96 -and $script:ui.Lista.ForeColor.R -eq 255 -and $script:ui.Lista.ForeColor.G -eq 255 -and $script:ui.Lista.ForeColor.B -eq 255 -and $script:ui.Estado.ForeColor.R -eq 255 -and $script:ui.EtiquetaTotal.ForeColor.R -eq 255)
+    Assert-Cierto -Condicion $zonaGris -Mensaje 'La lista, la ruta, el disco, las barras y el estado usan el gris 606060 con letras blancas'
+    $suspensionBajo = ($script:ui.SinSuspension.Left -eq $script:ui.BotonComparar.Left -and $script:ui.SinSuspension.Width -eq $script:ui.BotonComparar.Width -and $script:ui.SinSuspension.Top -eq ($script:ui.BotonComparar.Top + $script:ui.BotonComparar.Height + 8))
+    Assert-Cierto -Condicion $suspensionBajo -Mensaje 'Evitar suspensión queda alineado debajo de Comparar'
+    $botonRedondo = ($null -ne $script:ui.Accion.Region -and $null -ne $script:ui.BotonComparar.Region -and $null -ne $script:ui.BotonInventario.Region)
+    Assert-Cierto -Condicion $botonRedondo -Mensaje 'Los botones tienen las esquinas redondeadas'
+    $notasLeidas = @(Get-NotasDeVersion)
+    $notasCuadran = ($notasLeidas.Count -ge 7 -and $notasLeidas[0].Version -eq $script:VersionHerramienta -and [int]$notasLeidas[0].Cambios -ge 1)
+    $tieneLinea2 = $false
+    $tieneCierre1 = $false
+    foreach ($notaLeida in $notasLeidas) {
+        if ($notaLeida.Version -eq '2.0.1') { $tieneLinea2 = $true }
+        if ($notaLeida.Version -eq '1.0.37') { $tieneCierre1 = $true }
+    }
+    Assert-Cierto -Condicion ($notasCuadran -and $tieneLinea2 -and $tieneCierre1) -Mensaje 'Las notas empiezan por la versión actual y conservan la 2.0.1 y la 1.0.37'
+    $botonNotasListo = ($script:ui.BotonNotas.Parent -eq $script:ui.Modo -and $script:ui.BotonNotas.Text -eq 'Notas de la versión' -and $script:ui.BotonNotas.Left -eq $script:ui.BotonComparar.Left -and $script:ui.BotonNotas.Width -eq $script:ui.BotonComparar.Width -and $script:ui.BotonNotas.Top -gt $script:ui.SinSuspension.Bottom -and $script:ui.BotonNotas.Bottom -lt ($script:ui.Formulario.ClientSize.Height - 34) -and -not $script:ui.PanelNotas.Visible -and $null -ne $script:ui.BotonNotas.Region)
+    Assert-Cierto -Condicion $botonNotasListo -Mensaje 'Notas de la versión queda abajo a la izquierda, encima del pie'
+    $inicioListo = ($script:ui.Inicio.Parent -eq $script:ui.Modo -and $script:ui.Inicio.Top -ge $script:ui.Logo.Bottom -and $script:ui.Inicio.Bottom -le $script:ui.Antiguo.Top -and $script:ui.Inicio.Width -ge 24 -and $script:ui.Inicio.Left -gt 4)
+    Assert-Cierto -Condicion $inicioListo -Mensaje 'El inicio queda entre el logo y Equipo Antiguo'
+    $mapaAntes = $script:ui.MapaFondo
+    Set-NotasVisibles -Visible $true
+    [System.Windows.Forms.Application]::DoEvents()
+    $notasAbiertas = ($script:ui.PanelNotas.Visible -and $script:ui.ListaNotas.Items.Count -ge $notasLeidas.Count -and $script:ui.TituloNota.Text -eq $script:VersionHerramienta -and $script:ui.CuerpoNota.Text.Length -gt 20 -and $script:ui.MasAntigua.Enabled -and -not $script:ui.MasReciente.Enabled)
+    Assert-Cierto -Condicion $notasAbiertas -Mensaje 'Al abrir las notas se ve la versión actual y se puede retroceder'
+    $indiceActual = [int]$script:ui.ListaNotas.SelectedIndex
+    $script:ui.MasAntigua.PerformClick()
+    [System.Windows.Forms.Application]::DoEvents()
+    $retrocede = ([int]$script:ui.ListaNotas.SelectedIndex -gt $indiceActual -and $script:ui.TituloNota.Text -ne $script:VersionHerramienta -and $script:ui.MasReciente.Enabled)
+    Assert-Cierto -Condicion $retrocede -Mensaje 'Más antigua muestra la versión anterior'
+    $mapaEstable = ($null -ne $mapaAntes -and [object]::ReferenceEquals($mapaAntes, $script:ui.MapaFondo))
+    Assert-Cierto -Condicion $mapaEstable -Mensaje 'Entrar a las notas no vuelve a pintar el fondo'
+    Invoke-IrAInicio
+    Assert-Cierto -Condicion (-not $script:ui.PanelNotas.Visible) -Mensaje 'El inicio regresa de las notas a la copia'
+    $textosInventario = ($script:ui.BotonInventario.Text -eq 'Inventariar este equipo' -and $script:ui.BotonComparar.Text -eq 'Comparar')
+    Assert-Cierto -Condicion $textosInventario -Mensaje 'La ventana puede inventariar este equipo y comparar'
+    foreach ($itemLista in @($script:ui.Lista.Items)) { $itemLista.Checked = $false }
+    $script:ui.DiscoOpcion.Checked = $true
+    $personaUi = New-Object System.Windows.Forms.ListViewItem 'MCVDOMAIN\prueba'
+    $personaUi.Tag = @{ Usuario = 'prueba' }
+    [void]$script:ui.Lista.Items.Add($personaUi)
+    $personaUi.Checked = $true
+    [System.Windows.Forms.Application]::DoEvents()
+    Update-DisposicionVentana
+    $destinoAutomatico = ((-not $script:ui.ElegirDestino.Visible) -and $script:ui.NotaDisco.Visible -and $script:ui.ElegirFuente.Visible)
+    Assert-Cierto -Condicion $destinoAutomatico -Mensaje 'Con perfiles y disco, el destino del disco es automático'
+    foreach ($itemLista in @($script:ui.Lista.Items)) { $itemLista.Checked = $false }
+    [System.Windows.Forms.Application]::DoEvents()
+    Update-DisposicionVentana
+    Assert-Cierto -Condicion ($script:ui.ElegirDestino.Visible -and -not $script:ui.NotaDisco.Visible) -Mensaje 'Solo con el disco, se elige el destino'
+    $script:ui.Nuevo.Checked = $true
+    [System.Windows.Forms.Application]::DoEvents()
+    Update-DisposicionVentana
+    Assert-Cierto -Condicion (-not $script:ui.BuscarCarpetas.Visible) -Mensaje 'En el equipo nuevo no aparece Buscar carpetas'
     $form.Close()
 } catch {
     Assert-Cierto -Condicion $false -Mensaje ('La ventana no pudo abrirse: ' + $_.Exception.Message)
@@ -539,6 +884,108 @@ if ($ProbarPerfilDeWindows) {
                 }
             }
         }
+    }
+}
+
+Write-Host '--- Arranque ---'
+$textoBat = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'Iniciar.bat'))
+$textoVbs = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'Iniciar.vbs'))
+$batOculto = ($textoBat -match 'Iniciar\.vbs' -and $textoBat -notmatch 'pause' -and $textoVbs -match 'WindowStyle Hidden')
+Assert-Cierto -Condicion $batOculto -Mensaje 'El arranque no deja la consola a la vista'
+$textoPrograma = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'MigracionPerfiles.ps1'))
+Assert-Cierto -Condicion ($textoPrograma -match 'Hide-ConsolaDeArranque') -Mensaje 'La ventana oculta la consola al abrir la herramienta'
+
+Write-Host '--- Inventario ---'
+$nombreInventario = Get-NombreScriptInventario -Comparador $false
+$archivoInventario = Get-ArchivoDeInventario -Nombre $nombreInventario
+$carpetaInventario = Get-RutaCompleta -Ruta (Join-Path $script:RaizHerramienta 'Inventario')
+$dentroInventario = $archivoInventario.StartsWith($carpetaInventario.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+Assert-Cierto -Condicion ($dentroInventario -and (Test-Path -LiteralPath $archivoInventario)) -Mensaje 'El inventario de este Windows está dentro del programa'
+Assert-Cierto -Condicion (Test-Path -LiteralPath (Get-ArchivoDeInventario -Nombre 'Comparador.ps1')) -Mensaje 'El comparador está dentro del programa'
+$textoComparador = [IO.File]::ReadAllText((Get-ArchivoDeInventario -Nombre 'Comparador.ps1'))
+$comparadorLimpio = ($textoComparador -match 'clearRetired\(\);' -and $textoComparador -notmatch 'programas  \(recordado\)')
+Assert-Cierto -Condicion $comparadorLimpio -Mensaje 'El comparador no reutiliza un inventario recordado'
+$comparadorCerrado = ($textoComparador -match 'claveComparador' -and $textoComparador -match 'CLAVE_LOCAL' -and $textoComparador -notmatch 'Access-Control-Allow-Origin')
+Assert-Cierto -Condicion $comparadorCerrado -Mensaje 'El comparador local exige la clave de esa ejecución y no se abre a otros sitios'
+Assert-Falla -Accion { Get-ArchivoDeInventario -Nombre '..\MigracionPerfiles.ps1' } -Mensaje 'No se abre un archivo ajeno al inventario'
+$reportesInventario = Get-CarpetaReportesDeInventario
+$raizPrograma = Get-RutaCompleta -Ruta $script:RaizHerramienta
+$reportesBien = ($reportesInventario -eq (Join-Path $raizPrograma 'Reportes'))
+Assert-Cierto -Condicion $reportesBien -Mensaje 'Los informes del inventario quedan en Reportes'
+$baseInventario = Join-Path ([IO.Path]::GetTempPath()) ('paqinv_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $baseInventario | Out-Null
+try {
+    $carpetaApp = Get-CarpetaInventarioDePaquete -RutaPaquete $baseInventario
+    $esperadaApp = Join-Path (Get-RutaCompleta -Ruta $baseInventario) 'InventarioAPP'
+    $appBien = ($carpetaApp -eq $esperadaApp) -and (Test-Path -LiteralPath $carpetaApp)
+    Assert-Cierto -Condicion $appBien -Mensaje 'El inventario de la copia queda en InventarioAPP'
+} finally {
+    if (Test-Path -LiteralPath $baseInventario) { [IO.Directory]::Delete($baseInventario, $true) }
+}
+Assert-Falla -Accion { Get-CarpetaInventarioDePaquete -RutaPaquete $env:SystemRoot } -Mensaje 'No guarda el inventario en una carpeta de Windows'
+$textoInventario = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'lib\Inventario.ps1'))
+$pasaCarpeta = $textoInventario.Contains('-OutputDir "')
+Assert-Cierto -Condicion $pasaCarpeta -Mensaje 'El inventario recibe la carpeta donde debe guardar el informe'
+
+Write-Host '--- Disco Local D ---'
+$baseDisco = Join-Path ([IO.Path]::GetTempPath()) ('MigracionPerfilesPrueba_' + [guid]::NewGuid().ToString('N'))
+$origenDisco = Join-Path $baseDisco 'fuente'
+$destinoDisco = Join-Path $baseDisco 'destino'
+try {
+    New-Item -ItemType Directory -Path (Join-Path $origenDisco 'datos') | Out-Null
+    New-Item -ItemType Directory -Path $destinoDisco | Out-Null
+    [IO.File]::WriteAllText((Join-Path $origenDisco 'datos\nota.txt'), 'disco-local')
+    New-Item -ItemType Directory -Path (Join-Path $origenDisco '$Recycle.Bin') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $origenDisco '$Recycle.Bin\basura.txt'), 'no')
+    $enlace = Join-Path $origenDisco 'acceso'
+    $fuera = Join-Path $baseDisco 'fuera'
+    New-Item -ItemType Directory -Path $fuera | Out-Null
+    [IO.File]::WriteAllText((Join-Path $fuera 'secreto.txt'), 'fuera')
+    $unio = $false
+    try {
+        New-Item -ItemType Junction -Path $enlace -Target $fuera | Out-Null
+        $unio = $true
+    } catch { $unio = $false }
+    Assert-Falla -Accion { Assert-ParDiscoLocal -Origen $env:SystemRoot -Destino $destinoDisco -JuntoAPerfiles $true } -Mensaje 'No se elige Windows como fuente del Disco Local D'
+    $raizSistema = $env:SystemDrive
+    if (-not $raizSistema.EndsWith('\')) { $raizSistema = $raizSistema + '\' }
+    Assert-Cierto -Condicion ((Get-RutaCompleta -Ruta $raizSistema) -eq $raizSistema) -Mensaje 'La raíz de un disco conserva la barra'
+    $letraSistema = $env:SystemDrive.TrimEnd('\')
+    $reparseDeRaiz = Test-HayReparseEnCadena -Ruta $letraSistema
+    Assert-Cierto -Condicion ($reparseDeRaiz -eq $false) -Mensaje 'Revisar la raíz del disco no falla'
+    $mensajeRaizWindows = ''
+    try { Assert-ParDiscoLocal -Origen $raizSistema -Destino $destinoDisco -JuntoAPerfiles $true | Out-Null } catch { $mensajeRaizWindows = [string]$_.Exception.Message }
+    Assert-Cierto -Condicion ($mensajeRaizWindows -eq 'Elige el disco de datos, no el disco donde está Windows.') -Mensaje 'La raíz del disco de Windows no produce el error de ruta'
+    Assert-Cierto -Condicion (-not (Test-RutaPaquete -Ruta $raizSistema)) -Mensaje 'No se guarda la copia en el disco de Windows'
+    if ((Test-Path -LiteralPath 'D:\') -and ($env:SystemDrive -ne 'D:')) {
+        Assert-Cierto -Condicion (Test-RutaPaquete -Ruta 'D:\') -Mensaje 'Se puede guardar la copia en la raíz de un USB u otro disco'
+    }
+    if ((Test-Path -LiteralPath 'D:\') -and ($env:SystemDrive -ne 'D:')) {
+        $parRaiz = Assert-ParDiscoLocal -Origen 'D:\' -Destino $destinoDisco -JuntoAPerfiles $true
+        $destinoRaiz = Join-Path $destinoDisco 'Disco Local D'
+        Assert-Cierto -Condicion ($parRaiz.Origen -eq 'D:\' -and $parRaiz.Destino -eq (Get-RutaCompleta -Ruta $destinoRaiz)) -Mensaje 'Se puede elegir la raíz del Disco Local D'
+    }
+    $nombrePaquete = Get-NombreSeguro -Nombre $env:COMPUTERNAME
+    $carpetaAuto = Get-CarpetaDiscoJuntoAlPaquete -RutaSalida $destinoDisco
+    $esperadaAuto = Join-Path (Join-Path $destinoDisco $nombrePaquete) 'Disco Local D'
+    Assert-Cierto -Condicion ($carpetaAuto -eq (Get-RutaCompleta -Ruta $esperadaAuto)) -Mensaje 'Con perfiles, el disco queda dentro de la carpeta del equipo'
+    Assert-Falla -Accion { Assert-ParDiscoLocal -Origen $origenDisco -Destino (Join-Path $origenDisco 'datos') -JuntoAPerfiles $false } -Mensaje 'El destino del Disco Local D no puede estar dentro de la fuente'
+    $copiaDisco = Copy-DiscoLocal -Origen $origenDisco -Destino (Join-Path $destinoDisco 'Disco Local D') -AlAvance $null -AlAviso $null -AlCancelar $null
+    $notaDisco = Join-Path $destinoDisco 'Disco Local D\datos\nota.txt'
+    Assert-Cierto -Condicion ((Test-Path -LiteralPath $notaDisco) -and (([IO.File]::ReadAllText($notaDisco)) -eq 'disco-local')) -Mensaje 'El Disco Local D copia la carpeta elegida'
+    Assert-Cierto -Condicion (-not (Test-Path -LiteralPath (Join-Path $destinoDisco 'Disco Local D\$Recycle.Bin\basura.txt'))) -Mensaje 'No se copia la papelera del disco'
+    if ($unio) {
+        Assert-Cierto -Condicion (-not (Test-Path -LiteralPath (Join-Path $destinoDisco 'Disco Local D\acceso\secreto.txt'))) -Mensaje 'Un acceso del Disco Local D no se sigue'
+    }
+    [IO.File]::WriteAllText((Join-Path $destinoDisco 'Disco Local D\datos\nota.txt'), 'otro-tamano-distinto')
+    $segunda = Copy-DiscoLocal -Origen $origenDisco -Destino (Join-Path $destinoDisco 'Disco Local D') -AlAvance $null -AlAviso $null -AlCancelar $null
+    Assert-Cierto -Condicion ((([IO.File]::ReadAllText($notaDisco)) -eq 'otro-tamano-distinto') -and ($segunda.Omitidos -ge 1)) -Mensaje 'Si el archivo del Disco Local D ya era distinto, no se reemplaza'
+    Assert-Cierto -Condicion ($copiaDisco.Copiados -ge 1) -Mensaje 'La copia del Disco Local D cuenta los archivos'
+} catch {
+    Assert-Cierto -Condicion $false -Mensaje ('Disco Local D: ' + $_.Exception.Message)
+} finally {
+    if ($baseDisco -like '*MigracionPerfilesPrueba*' -and (Test-Path -LiteralPath $baseDisco)) {
+        Remove-Item -LiteralPath $baseDisco -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 

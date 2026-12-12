@@ -1,21 +1,10 @@
 ﻿# Vuelve a colocar Escritorio, Documentos, Descargas, Imágenes, Música y Vídeos
 # despues del primer ingreso. No usa internet y no borra la copia del disco externo.
-# No declara param(Sid): si la línea trae -Sid dos veces, PowerShell abortaría antes de entrar.
+param(
+    [string]$Sid = ''
+)
+
 $ErrorActionPreference = 'Stop'
-$Sid = ''
-for ($i = 0; $i -lt $args.Count; $i++) {
-    $token = [string]$args[$i]
-    if ($token -eq '-Sid') {
-        $i++
-        if ($i -lt $args.Count -and [string]::IsNullOrEmpty($Sid)) {
-            $Sid = [string]$args[$i]
-        }
-        continue
-    }
-    if ([string]::IsNullOrEmpty($Sid) -and ($token -match '^S-1-5-21(-\d+){4,12}$')) {
-        $Sid = $token
-    }
-}
 
 function Test-SidLocal {
     param([string]$Valor)
@@ -53,6 +42,184 @@ function Add-NotaLocal {
         $utf8 = New-Object System.Text.UTF8Encoding $false
         [IO.File]::AppendAllText($completa, $linea + "`r`n", $utf8)
     } catch { }
+}
+
+function Test-UncLocal {
+    param([string]$Ruta)
+    if ([string]::IsNullOrEmpty($Ruta) -or $Ruta.Length -lt 5 -or $Ruta.Length -gt 260) { return $false }
+    if (-not $Ruta.StartsWith('\\')) { return $false }
+    if ($Ruta.IndexOf('/') -ge 0 -or $Ruta.IndexOf('|') -ge 0 -or $Ruta.IndexOf('"') -ge 0 -or $Ruta.IndexOf("'") -ge 0 -or $Ruta.IndexOf(';') -ge 0) { return $false }
+    if ($Ruta.IndexOf([char]10) -ge 0 -or $Ruta.IndexOf([char]13) -ge 0) { return $false }
+    $resto = $Ruta.Substring(2)
+    $corte = $resto.IndexOf('\')
+    if ($corte -lt 1 -or $corte -ge ($resto.Length - 1)) { return $false }
+    if ($resto.IndexOf('..') -ge 0) { return $false }
+    return $true
+}
+
+function Test-CuentaLocal {
+    param([string]$Cuenta)
+    if ([string]::IsNullOrEmpty($Cuenta)) { return $true }
+    if ($Cuenta.Length -gt 128) { return $false }
+    return $Cuenta -match '^[A-Za-z0-9][A-Za-z0-9 ._\-\\]*$'
+}
+
+function Add-ConexionesLocal {
+    param(
+        [string]$RutaEspera,
+        [string]$SidPersona,
+        [string]$SidActual
+    )
+    if ($SidActual -ne $SidPersona) { return 0 }
+    $texto = ''
+    $archivo = Join-Path $RutaEspera 'Conexiones.txt'
+    if (Test-Path -LiteralPath $archivo) {
+        $completa = ''
+        try { $completa = [IO.Path]::GetFullPath($archivo) } catch { $completa = '' }
+        $esperada = [IO.Path]::GetFullPath((Join-Path $RutaEspera 'Conexiones.txt'))
+        if ($completa.Equals($esperada, [StringComparison]::OrdinalIgnoreCase)) {
+            $info = Get-Item -LiteralPath $completa -Force
+            if ((-not $info.PSIsContainer) -and -not ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -and [int64]$info.Length -le 65536) {
+                $texto = [IO.File]::ReadAllText($completa)
+            }
+        }
+    }
+    $definicion = @'
+using System;
+using System.Runtime.InteropServices;
+public class ConexionesDePerfil {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct Recurso {
+        public int Alcance;
+        public int Tipo;
+        public int Presentacion;
+        public int Uso;
+        public string Local;
+        public string Remoto;
+        public string Comentario;
+        public string Proveedor;
+    }
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode, EntryPoint = "WNetAddConnection2")]
+    public static extern int Conectar(ref Recurso recurso, string secreto, string cuenta, int banderas);
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode, EntryPoint = "WNetCancelConnection2")]
+    public static extern int Desconectar(string nombre, int banderas, bool forzar);
+}
+'@
+    $puedeConectar = $false
+    try {
+        if (-not ('ConexionesDePerfil' -as [type])) {
+            Add-Type -TypeDefinition $definicion
+        }
+        $puedeConectar = $true
+    } catch {
+        Add-NotaLocal -Texto 'No se pudieron preparar las unidades de red.'
+    }
+    $hechas = 0
+    $unidades = @{}
+    $opciones = New-Object byte[] 124
+    $opciones[0] = 68
+    $opciones[1] = 101
+    $opciones[2] = 102
+    $opciones[3] = 67
+    $opciones[4] = 124
+    $opciones[8] = 4
+    $opciones[10] = 116
+    $opciones[14] = 2
+    $opciones[16] = 3
+    $opciones[60] = 111
+    $opciones[122] = 128
+    foreach ($linea in @($texto.Split([char[]]@(10), [StringSplitOptions]::RemoveEmptyEntries))) {
+        $limpia = $linea.Trim().TrimEnd([char]13)
+        if ($limpia.StartsWith('U|')) {
+            if ($unidades.Count -ge 32) { continue }
+            $trozos = $limpia.Split([char[]]@('|'), 4)
+            if ($trozos.Length -lt 4) { continue }
+            $letra = $trozos[1].ToUpperInvariant()
+            $rutaUnc = $trozos[2]
+            $cuenta = $trozos[3]
+            if ($letra.Length -ne 1) { continue }
+            $marca = $letra[0]
+            if ($marca -lt [char]'A' -or $marca -gt [char]'Z') { continue }
+            if (-not (Test-UncLocal -Ruta $rutaUnc)) { continue }
+            if (-not (Test-CuentaLocal -Cuenta $cuenta)) { $cuenta = '' }
+            $unidades[$letra] = @{ Ruta = $rutaUnc; Cuenta = $cuenta }
+        }
+    }
+    if ($unidades.Count -eq 0) {
+    try {
+        $redGuardada = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Network')
+        if ($redGuardada) {
+            foreach ($nombreRed in @($redGuardada.GetSubKeyNames())) {
+                if ($unidades.Count -ge 32) { break }
+                if ($nombreRed.Length -ne 1) { continue }
+                $letraReg = $nombreRed.ToUpperInvariant()
+                $marcaReg = $letraReg[0]
+                if ($marcaReg -lt [char]'A' -or $marcaReg -gt [char]'Z') { continue }
+                if ($unidades.ContainsKey($letraReg)) { continue }
+                $subRed = $redGuardada.OpenSubKey($nombreRed)
+                if (-not $subRed) { continue }
+                $tipoCon = 1
+                $valorTipo = $subRed.GetValue('ConnectionType')
+                if ($null -ne $valorTipo) { $tipoCon = [int]$valorTipo }
+                $rutaReg = [string]$subRed.GetValue('RemotePath')
+                $subRed.Close()
+                if ($tipoCon -ne 1) { continue }
+                if (-not (Test-UncLocal -Ruta $rutaReg)) { continue }
+                $unidades[$letraReg] = @{ Ruta = $rutaReg; Cuenta = '' }
+            }
+            $redGuardada.Close()
+        }
+    } catch { }
+    }
+    $fallosUnidad = 0
+    foreach ($letra in @($unidades.Keys)) {
+        $datosUnidad = $unidades[$letra]
+        $rutaUnc = [string]$datosUnidad.Ruta
+        $cuenta = [string]$datosUnidad.Cuenta
+        try {
+            $red = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Network\' + $letra)
+            $red.SetValue('RemotePath', $rutaUnc)
+            $red.SetValue('ProviderName', 'Microsoft Windows Network')
+            $red.SetValue('ProviderType', 131072, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $red.SetValue('ConnectionType', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $red.SetValue('DeferFlags', 4, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $red.SetValue('ConnectFlags', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+            if ([string]::IsNullOrEmpty($cuenta)) {
+                $red.SetValue('UserName', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+                $red.SetValue('UseOptions', $opciones, [Microsoft.Win32.RegistryValueKind]::Binary)
+            } else {
+                $red.SetValue('UserName', $cuenta)
+            }
+            $red.Close()
+            if ($puedeConectar) {
+                $recurso = New-Object ConexionesDePerfil+Recurso
+                $recurso.Tipo = 1
+                $recurso.Local = $letra + ':'
+                $recurso.Remoto = $rutaUnc
+                $recurso.Proveedor = 'Microsoft Windows Network'
+                $codigoRed = [ConexionesDePerfil]::Conectar([ref]$recurso, $null, $null, 0)
+                if ($codigoRed -eq 1202) {
+                    [void][ConexionesDePerfil]::Desconectar(($letra + ':'), 0, $true)
+                    $codigoRed = [ConexionesDePerfil]::Conectar([ref]$recurso, $null, $null, 0)
+                }
+                if ($codigoRed -ne 0 -and $codigoRed -ne 85) {
+                    $fallosUnidad++
+                    Add-NotaLocal -Texto ('No se pudo conectar la unidad ' + $letra + ': ' + $rutaUnc)
+                    continue
+                }
+            } else {
+                $fallosUnidad++
+                continue
+            }
+            $hechas++
+        } catch {
+            $fallosUnidad++
+            Add-NotaLocal -Texto ('No se pudo anotar la unidad ' + $letra)
+        }
+    }
+    if ($fallosUnidad -gt 0) { return 0 }
+    if ($hechas -gt 0) { Add-NotaLocal -Texto 'Se anotaron las unidades de red.' }
+    return $hechas
 }
 
 function Get-HashLocal {
@@ -218,9 +385,44 @@ foreach ($nombreCarpeta in $conocidas) {
 }
 
 Add-NotaLocal -Texto ('Colocados: ' + $copiados + '. Pendientes: ' + $problemas)
+$anotadas = 0
+try { $anotadas = [int](Add-ConexionesLocal -RutaEspera $espera -SidPersona $Sid -SidActual $actual) } catch { $anotadas = 0 }
+if ($actual -eq $Sid -and $anotadas -gt 0) {
+    try {
+        $marca = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\MigracionPerfiles')
+        if ($marca) {
+            $marca.SetValue('Conexiones', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $marca.Close()
+        }
+    } catch { }
+}
 
 if ($actual -ne 'S-1-5-18') { exit 0 }
 if ($problemas -gt 0) { exit 0 }
+$yaAnotadas = $false
+try {
+    $claveMarca = [Microsoft.Win32.Registry]::Users.OpenSubKey($Sid + '\Software\MigracionPerfiles')
+    if ($claveMarca) {
+        $valorMarca = $claveMarca.GetValue('Conexiones')
+        if ($null -ne $valorMarca -and [int]$valorMarca -eq 1) { $yaAnotadas = $true }
+        $claveMarca.Close()
+    }
+} catch { }
+if (-not $yaAnotadas) {
+    $archivoConex = Join-Path $espera 'Conexiones.txt'
+    $hayLista = Test-Path -LiteralPath $archivoConex
+    $hayEnPerfil = $false
+    try {
+        $redPerfil = [Microsoft.Win32.Registry]::Users.OpenSubKey($Sid + '\Network')
+        if ($redPerfil) {
+            foreach ($nombreRed in @($redPerfil.GetSubKeyNames())) {
+                if ($nombreRed.Length -eq 1) { $hayEnPerfil = $true; break }
+            }
+            $redPerfil.Close()
+        }
+    } catch { }
+    if ($hayLista -or $hayEnPerfil) { exit 0 }
+}
 
 foreach ($nombreCarpeta in $conocidas) {
     $destinoCarpeta = Join-Path $perfil $nombreCarpeta
@@ -244,6 +446,7 @@ try {
     $servicio.Connect()
     $carpetaTarea = $servicio.GetFolder('\MigracionPerfiles')
     $carpetaTarea.DeleteTask($Sid, 0)
+    try { $carpetaTarea.DeleteTask(($Sid + 'Red'), 0) } catch { }
 } catch { }
 [void](Remove-EsperaLocal -Raiz $espera -SidValor $Sid)
 exit 0

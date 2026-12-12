@@ -8,14 +8,16 @@ Errores.txt
 *.key
 *.pfx
 
-# Copias y paquetes
+# Foto de fondo y material de marca. El programa abre sin esta carpeta.
+.mcv/
+
+# Copias comprimidas. No forman parte del proyecto.
+*.7z
 *.zip
+*.rar
 *.iso
-*copia*
-*Copia*
-*Copy*
-*BKP*
-*backup*
+*.tar
+*.gz
 
 # Sistema
 Thumbs.db

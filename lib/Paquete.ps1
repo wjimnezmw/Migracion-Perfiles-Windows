@@ -43,6 +43,16 @@ function Write-DatosMigracion {
                 $escritor.WriteAttributeString('texto', [string]$aviso)
                 $escritor.WriteEndElement()
             }
+            if ($usuario.Unidades) {
+                foreach ($unidad in @($usuario.Unidades)) {
+                    if (-not $unidad) { continue }
+                    $escritor.WriteStartElement('unidad')
+                    $escritor.WriteAttributeString('letra', [string]$unidad.Letra)
+                    $escritor.WriteAttributeString('ruta', [string]$unidad.Ruta)
+                    $escritor.WriteAttributeString('cuenta', [string]$unidad.Cuenta)
+                    $escritor.WriteEndElement()
+                }
+            }
             foreach ($archivo in @($usuario.Archivos)) {
                 $escritor.WriteStartElement('archivo')
                 $escritor.WriteAttributeString('ruta', [string]$archivo.Ruta)
@@ -133,6 +143,7 @@ function Read-DatosMigracion {
                     Carpetas = New-Object System.Collections.ArrayList
                     Archivos = New-Object System.Collections.ArrayList
                     Avisos  = New-Object System.Collections.ArrayList
+                    Unidades = New-Object System.Collections.ArrayList
                     Rutas   = New-Object System.Collections.Hashtable
                 }
                 [void]$usuarios.Add($actual)
@@ -145,6 +156,16 @@ function Read-DatosMigracion {
                 }
                 if (-not $permitida) { throw 'El archivo de control incluye una carpeta que este programa no copia.' }
                 [void]$actual.Carpetas.Add($cn)
+            } elseif ($nombre -eq 'unidad') {
+                if (-not $actual) { throw 'El archivo de control no es válido.' }
+                if ($actual.Unidades.Count -ge 32) { throw 'El archivo de control trae demasiadas unidades de red.' }
+                $letra = [string]$lector.GetAttribute('letra')
+                $rutaUnc = [string]$lector.GetAttribute('ruta')
+                $cuentaUnc = [string]$lector.GetAttribute('cuenta')
+                if (-not (Test-LetraDeUnidad -Letra $letra)) { throw 'El archivo de control trae una unidad de red no válida.' }
+                if (-not (Test-RutaUnc -Ruta $rutaUnc)) { throw 'El archivo de control trae una unidad de red no válida.' }
+                if (-not (Test-CuentaDeConexion -Cuenta $cuentaUnc)) { throw 'El archivo de control trae una unidad de red no válida.' }
+                [void]$actual.Unidades.Add(@{ Letra = $letra.ToUpperInvariant(); Ruta = $rutaUnc; Cuenta = $cuentaUnc })
             } elseif ($nombre -eq 'archivo') {
                 if (-not $actual) { throw 'El archivo de control no es válido.' }
                 $rel = [string]$lector.GetAttribute('ruta')

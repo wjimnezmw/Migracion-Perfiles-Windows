@@ -196,6 +196,34 @@ function Remove-ArbolEspera {
     return -not (Test-Path -LiteralPath $raiz)
 }
 
+function Clear-MarcaDeSoloLectura {
+    param([string]$Ruta)
+    if (-not (Test-Path -LiteralPath $Ruta)) { return }
+    $item = Get-Item -LiteralPath $Ruta -Force
+    if ($item.PSIsContainer) { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) {
+        $item.Attributes = $item.Attributes -bxor [IO.FileAttributes]::ReadOnly
+    }
+}
+
+function Enable-EscrituraDeEspera {
+    param(
+        [string]$Ruta,
+        [string]$Sid
+    )
+    if (-not (Test-RutaEsperaPermitida -Ruta $Ruta -Sid $Sid)) { return }
+    $completa = Get-RutaCompleta -Ruta $Ruta
+    if (Test-HayReparseEnCadena -Ruta $completa) { return }
+    & icacls.exe $completa '/C' '/grant' '*S-1-5-18:(OI)(CI)F' '/grant' '*S-1-5-32-544:(OI)(CI)F' > $null 2>&1
+    & icacls.exe $completa '/T' '/C' '/grant' '*S-1-5-18:F' '/grant' '*S-1-5-32-544:F' > $null 2>&1
+    try { [void](Grant-AccesoAdministrador -Ruta $completa) } catch { }
+    $archivo = Join-Path $completa 'Conexiones.txt'
+    if (Test-Path -LiteralPath $archivo) {
+        Clear-MarcaDeSoloLectura -Ruta $archivo
+        try { [void](Grant-AccesoAdministrador -Ruta $archivo) } catch { }
+    }
+}
+
 function Protect-EsperaDelUsuario {
     param(
         [string]$Ruta,
@@ -205,8 +233,10 @@ function Protect-EsperaDelUsuario {
     $completa = Get-RutaCompleta -Ruta $Ruta
     if (Test-HayReparseEnCadena -Ruta $completa) { throw 'La copia de respaldo no se puede proteger.' }
     $spec = '*' + $Sid + ':(OI)(CI)RX'
-    & icacls.exe $completa '/inheritance:r' '/T' '/C' '/grant:r' '*S-1-5-18:(OI)(CI)F' '/grant:r' '*S-1-5-32-544:(OI)(CI)F' '/grant:r' $spec > $null 2>&1
+    $lectura = '*' + $Sid + ':RX'
+    & icacls.exe $completa '/inheritance:r' '/C' '/grant:r' '*S-1-5-18:(OI)(CI)F' '/grant:r' '*S-1-5-32-544:(OI)(CI)F' '/grant:r' $spec > $null 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo proteger la copia de respaldo.' }
+    & icacls.exe $completa '/T' '/C' '/grant' '*S-1-5-18:F' '/grant' '*S-1-5-32-544:F' '/grant' $lectura > $null 2>&1
     $padre = Split-Path -Parent $completa
     if ((Split-Path -Leaf $padre) -eq 'Espera') {
         & icacls.exe $padre '/inheritance:r' '/C' '/grant:r' '*S-1-5-18:(OI)(CI)F' '/grant:r' '*S-1-5-32-544:(OI)(CI)F' '/grant:r' '*S-1-5-32-545:(X)' > $null 2>&1
@@ -227,20 +257,14 @@ function Copy-CompletadorLocal {
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo proteger el programa de primer ingreso.' }
 }
 
-function Get-ArgumentosCompletar {
-    param([string]$Sid)
-    if (-not (Test-SidDeUsuario -Sid $Sid)) { throw 'La cuenta no es válida.' }
-    $programa = 'C:\ProgramData\MigracionPerfiles\Completar-PrimerIngreso.ps1'
-    return '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $programa + '" -Sid ' + $Sid
-}
-
 function Register-ActiveSetupDePerfil {
     param([string]$Sid)
     if (-not (Test-SidDeUsuario -Sid $Sid)) { throw 'La cuenta no es válida.' }
     $nombre = 'MigracionPerfiles-' + $Sid
     if ($nombre -notmatch '^MigracionPerfiles-S-1-5-21(-\d+){4,12}$') { throw 'La cuenta no es válida.' }
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $stub = '"' + $ps + '" ' + (Get-ArgumentosCompletar -Sid $Sid)
+    $programa = 'C:\ProgramData\MigracionPerfiles\Completar-PrimerIngreso.ps1'
+    $stub = '"' + $ps + '" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $programa + '" -Sid ' + $Sid
     $ancla = New-Object System.DateTime 2026, 1, 1, 0, 0, 0, ([System.DateTimeKind]::Utc)
     $marca = [int]([DateTime]::UtcNow.Subtract($ancla).TotalMinutes)
     if ($marca -lt 1) { $marca = 1 }
@@ -264,6 +288,7 @@ function Register-TareaPrimerIngreso {
     if (-not (Test-NombreCuenta -Nombre $Usuario)) { throw 'El nombre de la cuenta no es válido.' }
     if (-not (Test-NombreDominio -Nombre $Dominio)) { throw 'El dominio no es válido.' }
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $programa = 'C:\ProgramData\MigracionPerfiles\Completar-PrimerIngreso.ps1'
     $servicio = New-Object -ComObject 'Schedule.Service'
     $servicio.Connect()
     $carpeta = $null
@@ -287,11 +312,35 @@ function Register-TareaPrimerIngreso {
     $disparo.Delay = 'PT30S'
     $accion = $def.Actions.Create(0)
     $accion.Path = $ps
-    $accion.Arguments = Get-ArgumentosCompletar -Sid $Sid
+    $accion.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $programa + '" -Sid ' + $Sid
     $def.Principal.UserId = 'SYSTEM'
     $def.Principal.LogonType = 5
     $def.Principal.RunLevel = 1
     [void]$carpeta.RegisterTaskDefinition($Sid, $def, 6, 'SYSTEM', $null, 5, $null)
+    try {
+        $defRed = $servicio.NewTask(0)
+        $defRed.RegistrationInfo.Description = 'Vuelve a conectar las unidades de red despues de entrar'
+        $defRed.Settings.Enabled = $true
+        $defRed.Settings.StartWhenAvailable = $true
+        $defRed.Settings.DisallowStartIfOnBatteries = $false
+        $defRed.Settings.StopIfGoingOnBatteries = $false
+        $defRed.Settings.AllowDemandStart = $false
+        $defRed.Settings.ExecutionTimeLimit = 'PT10M'
+        $defRed.Settings.MultipleInstances = 2
+        $disparoRed = $defRed.Triggers.Create(9)
+        $disparoRed.Enabled = $true
+        $disparoRed.UserId = $Dominio + '\' + $Usuario
+        $disparoRed.Delay = 'PT60S'
+        $accionRed = $defRed.Actions.Create(0)
+        $accionRed.Path = $ps
+        $accionRed.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $programa + '" -Sid ' + $Sid
+        $defRed.Principal.UserId = $Dominio + '\' + $Usuario
+        $defRed.Principal.LogonType = 3
+        $defRed.Principal.RunLevel = 0
+        [void]$carpeta.RegisterTaskDefinition(($Sid + 'Red'), $defRed, 6, ($Dominio + '\' + $Usuario), $null, 3, $null)
+    } catch {
+        throw 'La carpeta quedó en Usuarios. No se pudo dejar la tarea que conecta las unidades al entrar.'
+    }
 }
 
 function Unregister-EsperaPrimerIngreso {
@@ -309,10 +358,75 @@ function Unregister-EsperaPrimerIngreso {
         $servicio.Connect()
         $carpeta = $servicio.GetFolder('\MigracionPerfiles')
         $carpeta.DeleteTask($Sid, 0)
+        try { $carpeta.DeleteTask(($Sid + 'Red'), 0) } catch { }
     } catch { }
     $espera = 'C:\ProgramData\MigracionPerfiles\Espera\' + $Sid
     if (Test-RutaEsperaPermitida -Ruta $espera -Sid $Sid) {
         [void](Remove-ArbolEspera -Ruta $espera -Sid $Sid)
+    }
+}
+
+function Get-TextoDeConexiones {
+    param(
+        $Unidades
+    )
+    $lineas = New-Object System.Collections.ArrayList
+    if ($Unidades) {
+        foreach ($unidad in @($Unidades)) {
+            if (-not $unidad) { continue }
+            $letra = ([string]$unidad.Letra).ToUpperInvariant()
+            $rutaUnc = [string]$unidad.Ruta
+            $cuenta = [string]$unidad.Cuenta
+            if (-not (Test-LetraDeUnidad -Letra $letra)) { continue }
+            if (-not (Test-RutaUnc -Ruta $rutaUnc)) { continue }
+            if (-not (Test-CuentaDeConexion -Cuenta $cuenta)) { $cuenta = '' }
+            if ($lineas.Count -ge 96) { break }
+            [void]$lineas.Add('U|' + $letra + '|' + $rutaUnc + '|' + $cuenta)
+        }
+    }
+    $texto = ''
+    foreach ($linea in @($lineas)) { $texto += $linea + "`r`n" }
+    return $texto
+}
+
+function Set-ConexionesEnPerfil {
+    param(
+        [string]$RutaPerfil,
+        [string]$Sid,
+        $Unidades
+    )
+    if (-not (Test-SidDeUsuario -Sid $Sid)) { return -87 }
+    $texto = Get-TextoDeConexiones -Unidades $Unidades
+    if ([string]::IsNullOrEmpty($texto)) { return 0 }
+    $hive = Join-Path $RutaPerfil 'NTUSER.DAT'
+    return [int](Set-ConexionesEnHive -RutaHive $hive -Sid $Sid -Texto $texto)
+}
+
+function Write-ConexionesDeEspera {
+    param(
+        [string]$Ruta,
+        $Unidades
+    )
+    $sid = Split-Path -Leaf $Ruta
+    if (-not (Test-RutaEsperaPermitida -Ruta $Ruta -Sid $sid)) { return }
+    $texto = Get-TextoDeConexiones -Unidades $Unidades
+    if ([string]::IsNullOrEmpty($texto)) { return }
+    $destino = Join-Path $Ruta 'Conexiones.txt'
+    $completa = Get-RutaCompleta -Ruta $destino
+    $raiz = Get-RutaCompleta -Ruta $Ruta
+    if (-not $completa.StartsWith($raiz + '\', [StringComparison]::OrdinalIgnoreCase)) { return }
+    if ((Split-Path -Leaf $completa) -ne 'Conexiones.txt') { return }
+    $utf8 = New-Object System.Text.UTF8Encoding $true
+    Clear-MarcaDeSoloLectura -Ruta $completa
+    try {
+        [IO.File]::WriteAllText($completa, $texto, $utf8)
+    } catch {
+        Enable-EscrituraDeEspera -Ruta $Ruta -Sid $sid
+        Clear-MarcaDeSoloLectura -Ruta $completa
+        if (Test-Path -LiteralPath $completa) {
+            try { [IO.File]::Delete($completa) } catch { }
+        }
+        [IO.File]::WriteAllText($completa, $texto, $utf8)
     }
 }
 
@@ -322,10 +436,11 @@ function Publish-EsperaPrimerIngreso {
         [string]$RutaPerfil,
         [string]$Dominio,
         [string]$Usuario,
+        $Unidades,
         [switch]$SoloCarpeta
     )
     if (-not (Test-EsAdministrador)) { throw 'Hay que abrir el programa como administrador.' }
-    if ($env:PROCESSOR_ARCHITEW6432) { throw 'Abre el programa con Iniciar.vbs.' }
+    if ($env:PROCESSOR_ARCHITEW6432) { throw 'Abre el programa con Iniciar.bat.' }
     $espera = Get-RutaCompleta -Ruta ('C:\ProgramData\MigracionPerfiles\Espera\' + $Sid)
     if (-not (Test-RutaEsperaPermitida -Ruta $espera -Sid $Sid)) { throw 'No se pudo guardar la copia de respaldo.' }
     $padre = Split-Path -Parent $espera
@@ -339,6 +454,7 @@ function Publish-EsperaPrimerIngreso {
     if (-not (Test-Path -LiteralPath $espera)) {
         New-Item -ItemType Directory -Path $espera | Out-Null
     }
+    Enable-EscrituraDeEspera -Ruta $espera -Sid $Sid
     if ($SoloCarpeta) {
         Protect-EsperaDelUsuario -Ruta $espera -Sid $Sid
         return
@@ -346,8 +462,17 @@ function Publish-EsperaPrimerIngreso {
     if (-not [string]::IsNullOrEmpty($RutaPerfil)) {
         [void](Copy-CarpetasAEspera -RutaPerfil $RutaPerfil -Sid $Sid -RutaEspera $espera)
     }
+    $errorConex = ''
+    try {
+        Write-ConexionesDeEspera -Ruta $espera -Unidades $Unidades
+    } catch {
+        $errorConex = $_.Exception.Message
+    }
     Protect-EsperaDelUsuario -Ruta $espera -Sid $Sid
     Copy-CompletadorLocal
     Register-ActiveSetupDePerfil -Sid $Sid
     Register-TareaPrimerIngreso -Sid $Sid -Dominio $Dominio -Usuario $Usuario
+    if (-not [string]::IsNullOrEmpty($errorConex)) {
+        throw 'La carpeta quedó en Usuarios. No se pudo guardar la lista de unidades. Al entrar se conectan con las que quedaron en el perfil.'
+    }
 }
