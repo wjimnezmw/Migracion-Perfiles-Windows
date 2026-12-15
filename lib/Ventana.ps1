@@ -21,7 +21,9 @@ function Initialize-EstiloVentana {
     $script:ColorNoche = [System.Drawing.Color]::FromArgb(25, 52, 26)
     $script:ColorLima = [System.Drawing.Color]::FromArgb(128, 188, 0)
     $script:ColorGris = [System.Drawing.Color]::FromArgb(96, 96, 96)
+    $script:ColorCarril = [System.Drawing.Color]::FromArgb(48, 48, 48)
     $script:ColorHoja = [System.Drawing.Color]::FromArgb(0, 125, 50)
+    $script:ColorApartada = [System.Drawing.Color]::FromArgb(186, 236, 198)
     $script:ColorArena = [System.Drawing.Color]::FromArgb(214, 209, 202)
     $script:AnchoBarra = 248
     $script:estiloListo = $true
@@ -272,7 +274,7 @@ function Update-DisposicionVentana {
             }
         }
         $script:ui.Pie.SetBounds(0, ($h - 34), $w, 34)
-        $script:ui.Registro.SetBounds($izq, ($h - 150), $ancho, 104)
+        $script:ui.MarcoRegistro.SetBounds($izq, ($h - 150), $ancho, 104)
         $script:ui.Estado.SetBounds(($izq + 8), ($h - 176), ($ancho - 16), 22)
         $script:ui.EtiquetaArchivo.SetBounds(($izq + 8), ($h - 202), 90, 20)
         $script:ui.CarrilArchivo.SetBounds(($izq + 104), ($h - 200), [Math]::Max(80, $ancho - 120), 14)
@@ -297,7 +299,9 @@ function Update-DisposicionVentana {
         $arribaLista = $yRuta + 42 + $extraDisco + 8
         $altoLista = ($h - 284) - $arribaLista
         if ($altoLista -lt 80) { $altoLista = 80 }
-        $script:ui.Lista.SetBounds(($izq + 8), $arribaLista, [Math]::Max(200, $ancho - 16), $altoLista)
+        $anchoLista = [Math]::Max(200, $ancho - 16)
+        $script:ui.MarcoLista.SetBounds(($izq + 8), $arribaLista, $anchoLista, $altoLista)
+        $script:ui.Lista.SetBounds(1, 1, [Math]::Max(40, $anchoLista - 2), [Math]::Max(40, $altoLista - 2))
         if ($script:ui.Hoja) {
             $script:ui.Hoja.SetBounds($izq, $yRuta, $ancho, (($h - 150) - $yRuta))
             $script:ui.Hoja.SendToBack()
@@ -460,6 +464,8 @@ function Add-LineaPantalla {
 
 function Set-ControlesOcupados {
     param([bool]$Ocupado)
+    $script:ajustandoLista = $true
+    try {
     $script:enCurso = $Ocupado
     $activo = -not $Ocupado
     $script:ui.Antiguo.Enabled = $activo
@@ -468,7 +474,13 @@ function Set-ControlesOcupados {
     $script:ui.Examinar.Enabled = $activo
     $script:ui.Marcar.Enabled = $activo
     $script:ui.Quitar.Enabled = $activo
-    $script:ui.Lista.Enabled = $activo
+    $script:ui.Lista.Enabled = $true
+    if ($script:ui.Lista.BackColor.ToArgb() -ne $script:ColorGris.ToArgb()) {
+        $script:ui.Lista.BackColor = $script:ColorGris
+    }
+    if ($script:ui.Lista.ForeColor.ToArgb() -ne [System.Drawing.Color]::White.ToArgb()) {
+        $script:ui.Lista.ForeColor = [System.Drawing.Color]::White
+    }
     if ($script:ui.DiscoOpcion) { $script:ui.DiscoOpcion.Enabled = $activo }
     if ($script:ui.InventarioOpcion) { $script:ui.InventarioOpcion.Enabled = $activo }
     if ($script:ui.FuenteDisco) { $script:ui.FuenteDisco.Enabled = $activo }
@@ -492,6 +504,9 @@ function Set-ControlesOcupados {
         $script:ui.Accion.Enabled = (Test-EsAdministrador)
     }
     try { Update-DisposicionVentana } catch { }
+    } finally {
+        $script:ajustandoLista = $false
+    }
 }
 
 function Wait-SiHayPausa {
@@ -541,7 +556,7 @@ function Cargar-ListaEquipo {
         [void]$item.SubItems.Add(($nombres -join ', '))
         $item.Checked = [bool]$perfil.Marcar
         if (Test-CuentaApartada -Dominio ([string]$perfil.Dominio) -Usuario ([string]$perfil.Usuario)) {
-            $item.ForeColor = [System.Drawing.Color]::FromArgb(176, 28, 28)
+            $item.ForeColor = $script:ColorApartada
         }
         $item.Tag = $perfil
         [void]$script:ui.Lista.Items.Add($item)
@@ -563,7 +578,7 @@ function Cargar-ListaPaquete {
         $apartada = Test-CuentaApartada -Dominio ([string]$usuario.Dominio) -Usuario ([string]$usuario.Usuario)
         if ($apartada) {
             $item.Checked = $false
-            $item.ForeColor = [System.Drawing.Color]::FromArgb(176, 28, 28)
+            $item.ForeColor = $script:ColorApartada
         } else {
             $item.Checked = $true
         }
@@ -675,6 +690,160 @@ function Start-ComoAdministrador {
     Start-Process -FilePath $wscript -ArgumentList @('//nologo', $vbs) -Verb RunAs -WindowStyle Hidden | Out-Null
 }
 
+function Get-TextoFinDeMigracion {
+    param(
+        [bool]$EquipoNuevo,
+        [bool]$Cancelado,
+        [bool]$HuboPersonas,
+        [bool]$ConDisco,
+        [int]$Personas,
+        [int]$Fallos,
+        [int]$Pendientes,
+        [string]$Ruta
+    )
+    $clase = 'terminada'
+    $estado = 'Copia terminada'
+    $titulo = 'Copia terminada'
+    if ($EquipoNuevo) {
+        $estado = 'Preparación terminada'
+        $titulo = 'Preparación terminada'
+    }
+    if ($Pendientes -gt 0 -or $Fallos -gt 0) {
+        $clase = 'avisos'
+        if ($EquipoNuevo) {
+            $estado = 'Preparación terminada con avisos'
+            $titulo = 'Preparación terminada con avisos'
+        } else {
+            $estado = 'Copia terminada con avisos'
+            $titulo = 'Copia terminada con avisos'
+        }
+    }
+    if ($Cancelado) {
+        $clase = 'detenida'
+        if ($EquipoNuevo) {
+            $estado = 'Preparación detenida'
+            $titulo = 'Preparación detenida'
+        } else {
+            $estado = 'Copia detenida'
+            $titulo = 'Copia detenida'
+        }
+    }
+    $texto = ''
+    if ($Cancelado) {
+        if ($EquipoNuevo) {
+            $texto = "La preparación se detuvo.`r`n`r`nLo que ya quedó se conserva. Puedes volver a ejecutarla para continuar."
+        } else {
+            $texto = "La copia se detuvo.`r`n`r`nLo que ya se copió se queda. Puedes volver a ejecutarla para continuar."
+        }
+    } elseif ($EquipoNuevo) {
+        $texto = 'La preparación terminó.'
+        if ($clase -eq 'avisos') { $texto = 'La preparación terminó con avisos.' }
+        $texto = $texto + "`r`n`r`nPersonas preparadas: " + $Personas.ToString()
+        if ($Fallos -gt 0) { $texto = $texto + "`r`nSin preparar: " + $Fallos.ToString() }
+        if ($ConDisco) { $texto = $texto + "`r`n`r`nEl Disco Local D también se copió." }
+        if ($clase -eq 'avisos') {
+            $texto = $texto + "`r`n`r`nRevisa el recuadro de avisos. Hay archivos que no se pudieron leer o que ya existían distintos."
+        } else {
+            $texto = $texto + "`r`n`r`nLas carpetas quedaron en Usuarios. El Explorador lo crea Windows al entrar."
+        }
+    } elseif (-not $HuboPersonas) {
+        $texto = 'La copia del Disco Local D terminó.'
+        if ($clase -eq 'avisos') { $texto = 'La copia del Disco Local D terminó con avisos.' }
+        $texto = $texto + "`r`n`r`nDestino: " + $Ruta
+        if ($clase -eq 'avisos') {
+            $texto = $texto + "`r`n`r`nRevisa el recuadro de avisos. Hay archivos que no se pudieron leer o que ya existían distintos."
+        }
+    } else {
+        $texto = 'La copia terminó.'
+        if ($clase -eq 'avisos') { $texto = 'La copia terminó con avisos.' }
+        $texto = $texto + "`r`n`r`nPersonas: " + $Personas.ToString()
+        if (-not [string]::IsNullOrEmpty($Ruta)) { $texto = $texto + "`r`nCarpeta: " + $Ruta }
+        if ($ConDisco) { $texto = $texto + "`r`n`r`nEl Disco Local D quedó en esa copia." }
+        if ($clase -eq 'avisos') {
+            $texto = $texto + "`r`n`r`nRevisa el recuadro de avisos. Hay archivos que no se pudieron leer o que ya existían distintos."
+        }
+    }
+    if ($Cancelado -and -not [string]::IsNullOrEmpty($Ruta)) {
+        $texto = $texto + "`r`n`r`nCarpeta: " + $Ruta
+    }
+    return @{ Titulo = $titulo; Texto = $texto; Clase = $clase; Estado = $estado }
+}
+
+function Play-SonidoDeFin {
+    param([string]$Clase)
+    try {
+        if ($Clase -eq 'detenida') { [System.Media.SystemSounds]::Hand.Play() }
+        elseif ($Clase -eq 'avisos') { [System.Media.SystemSounds]::Exclamation.Play() }
+        else { [System.Media.SystemSounds]::Asterisk.Play() }
+    } catch { }
+}
+
+function Show-FinDeMigracion {
+    param(
+        [string]$Titulo,
+        [string]$Texto,
+        [string]$Clase
+    )
+    Play-SonidoDeFin -Clase $Clase
+    $franjaColor = $script:ColorLima
+    if ($Clase -eq 'avisos') { $franjaColor = $script:ColorArena }
+    if ($Clase -eq 'detenida') { $franjaColor = [System.Drawing.Color]::FromArgb(156, 64, 52) }
+    $aviso = New-Object System.Windows.Forms.Form
+    $aviso.Text = 'Migración de perfiles'
+    $aviso.FormBorderStyle = 'FixedDialog'
+    $aviso.StartPosition = 'CenterParent'
+    $aviso.MaximizeBox = $false
+    $aviso.MinimizeBox = $false
+    $aviso.ShowInTaskbar = $false
+    $aviso.BackColor = $script:ColorGris
+    $aviso.Font = Get-FuenteMarca -Tamano 10
+    $franja = New-Object System.Windows.Forms.Panel
+    $franja.Dock = 'Top'
+    $franja.Height = 8
+    $franja.BackColor = $franjaColor
+    $encabezado = New-Object System.Windows.Forms.Label
+    $encabezado.Text = $Titulo
+    $encabezado.AutoSize = $true
+    $encabezado.MaximumSize = New-Object System.Drawing.Size(470, 0)
+    $encabezado.ForeColor = [System.Drawing.Color]::White
+    $encabezado.BackColor = $script:ColorGris
+    $encabezado.Font = Get-FuenteMarca -Tamano 14 -Estilo Bold
+    $encabezado.Location = New-Object System.Drawing.Point(22, 24)
+    $cuerpo = New-Object System.Windows.Forms.Label
+    $cuerpo.Text = $Texto
+    $cuerpo.AutoSize = $true
+    $cuerpo.MaximumSize = New-Object System.Drawing.Size(470, 0)
+    $cuerpo.ForeColor = [System.Drawing.Color]::White
+    $cuerpo.BackColor = $script:ColorGris
+    $cuerpo.Font = Get-FuenteMarca -Tamano 10
+    $aviso.Controls.Add($franja)
+    $aviso.Controls.Add($encabezado)
+    $aviso.Controls.Add($cuerpo)
+    $cuerpo.Location = New-Object System.Drawing.Point(22, ($encabezado.Bottom + 14))
+    $alto = $cuerpo.Bottom + 72
+    if ($alto -lt 230) { $alto = 230 }
+    if ($alto -gt 480) { $alto = 480 }
+    $aviso.ClientSize = New-Object System.Drawing.Size(520, $alto)
+    $boton = New-Object System.Windows.Forms.Button
+    $boton.Text = 'Aceptar'
+    $boton.SetBounds(354, ($alto - 50), 144, 34)
+    $boton.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    Set-BotonPlano -Boton $boton -Fondo $script:ColorLima -Texto $script:ColorNoche -Tamano 10
+    $aviso.Controls.Add($boton)
+    $aviso.AcceptButton = $boton
+    $aviso.CancelButton = $boton
+    try {
+        if ($script:ui -and $script:ui.Formulario -and -not $script:ui.Formulario.IsDisposed) {
+            [void]$aviso.ShowDialog($script:ui.Formulario)
+        } else {
+            $aviso.StartPosition = 'CenterScreen'
+            [void]$aviso.ShowDialog()
+        }
+    } finally {
+        $aviso.Dispose()
+    }
+}
+
 function Invoke-CopiaDesdeVentana {
     if ($script:enCurso) {
         if ($script:confirmandoDetener) { return }
@@ -687,6 +856,7 @@ function Invoke-CopiaDesdeVentana {
         }
         if ($seguir -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         $script:pedidoDetener.Set() | Out-Null
+        try { [MigracionPerfiles.Nativo]::MarcarDetencion() } catch { }
         $script:ui.Estado.Text = 'Deteniendo la copia...'
         return
     }
@@ -780,6 +950,7 @@ function Invoke-CopiaDesdeVentana {
             $script:ui.EtiquetaArchivo.Text = 'Archivo ' + $pa.ToString() + '%'
         }
         $script:ui.Estado.Text = [string]$mensaje
+        $script:ultimoPorcentaje = $pct
         [System.Windows.Forms.Application]::DoEvents()
     }
     $alAviso = {
@@ -796,6 +967,8 @@ function Invoke-CopiaDesdeVentana {
         [System.Windows.Forms.Application]::DoEvents()
     }
     $inventarioPendiente = $false
+    $script:ultimoPorcentaje = 0
+    $fin = $null
     try {
         $resultado = $null
         $cancelado = $false
@@ -824,21 +997,61 @@ function Invoke-CopiaDesdeVentana {
         }
         $resultadoDisco = $null
         if ($parDisco -and -not $cancelado) {
-            $resultadoDisco = Copy-DiscoLocal -Origen $parDisco.Origen -Destino $parDisco.Destino -AlAvance $alAvance -AlAviso $alAviso -AlCancelar $alCancelar
+            $resultadoDisco = Copy-DiscoLocal -Origen $parDisco.Origen -Destino $parDisco.Destino -AlAvance $alAvance -AlAviso $alAviso -AlCancelar $alCancelar -AlTick $alTick
             if ($resultadoDisco.Cancelado) { $cancelado = $true }
         }
         if ($inventariarAlTerminar -and -not $cancelado) { $inventarioPendiente = $true }
+        $personasFin = 0
+        $fallosFin = 0
+        $pendientesFin = 0
+        $rutaFin = ''
+        $huboPersonas = ($seleccion.Count -gt 0)
+        if ($resultado) {
+            if ($script:ui.Nuevo.Checked) {
+                $personasFin = [int]$resultado.Preparados
+                $fallosFin = [int]$resultado.Fallos
+                $pendientesFin = [int]$resultado.PermisosPendientes
+                if ($resultado.Filas) {
+                    foreach ($filaFin in @($resultado.Filas)) { $pendientesFin += [int]$filaFin.Problemas }
+                }
+            } else {
+                $personasFin = @($resultado.Usuarios).Count
+                $pendientesFin = [int]$resultado.Problemas + [int]$resultado.Distintos
+            }
+            $rutaFin = [string]$resultado.Ruta
+        }
+        if ($resultadoDisco) {
+            $pendientesFin += [int]$resultadoDisco.Problemas + [int]$resultadoDisco.Omitidos
+            if ([string]::IsNullOrEmpty($rutaFin)) { $rutaFin = [string]$resultadoDisco.Destino }
+        }
+        $fin = Get-TextoFinDeMigracion -EquipoNuevo ([bool]$script:ui.Nuevo.Checked) -Cancelado $cancelado -HuboPersonas $huboPersonas -ConDisco ($null -ne $resultadoDisco) -Personas $personasFin -Fallos $fallosFin -Pendientes $pendientesFin -Ruta $rutaFin
     } catch {
         $inventarioPendiente = $false
+        $fin = $null
         Add-LineaPantalla $_.Exception.Message
         [System.Windows.Forms.MessageBox]::Show($script:ui.Formulario, $_.Exception.Message, 'Migración de perfiles', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
     } finally {
         Set-ControlesOcupados -Ocupado $false
-        Set-AnchoDeBarra -Relleno $script:ui.RellenoTotal -Carril $script:ui.CarrilTotal -Porcentaje 0
-        Set-AnchoDeBarra -Relleno $script:ui.RellenoArchivo -Carril $script:ui.CarrilArchivo -Porcentaje 0
-        $script:ui.EtiquetaTotal.Text = 'Total'
-        $script:ui.EtiquetaArchivo.Text = 'Archivo'
-        $script:ui.Estado.Text = 'En espera'
+        if ($fin) {
+            $pctFin = 100
+            if ($fin.Clase -eq 'detenida') { $pctFin = [int]$script:ultimoPorcentaje }
+            if ($pctFin -lt 0) { $pctFin = 0 }
+            if ($pctFin -gt 100) { $pctFin = 100 }
+            Set-AnchoDeBarra -Relleno $script:ui.RellenoTotal -Carril $script:ui.CarrilTotal -Porcentaje $pctFin
+            Set-AnchoDeBarra -Relleno $script:ui.RellenoArchivo -Carril $script:ui.CarrilArchivo -Porcentaje 0
+            if ($pctFin -gt 0) { $script:ui.EtiquetaTotal.Text = 'Total ' + $pctFin.ToString() + '%' } else { $script:ui.EtiquetaTotal.Text = 'Total' }
+            $script:ui.EtiquetaArchivo.Text = 'Archivo'
+            $script:ui.Estado.Text = [string]$fin.Estado
+        } else {
+            Set-AnchoDeBarra -Relleno $script:ui.RellenoTotal -Carril $script:ui.CarrilTotal -Porcentaje 0
+            Set-AnchoDeBarra -Relleno $script:ui.RellenoArchivo -Carril $script:ui.CarrilArchivo -Porcentaje 0
+            $script:ui.EtiquetaTotal.Text = 'Total'
+            $script:ui.EtiquetaArchivo.Text = 'Archivo'
+            $script:ui.Estado.Text = 'En espera'
+        }
+    }
+    if ($fin) {
+        Show-FinDeMigracion -Titulo ([string]$fin.Titulo) -Texto ([string]$fin.Texto) -Clase ([string]$fin.Clase)
     }
     if ($inventarioPendiente) {
         try {
@@ -1331,7 +1544,7 @@ function New-FormularioPrincipal {
     $ruta = New-Object System.Windows.Forms.TextBox
     $ruta.Location = New-Object System.Drawing.Point(180, 8)
     $ruta.Width = 640
-    $ruta.BackColor = $script:ColorGris
+    $ruta.BackColor = $script:ColorCarril
     $ruta.ForeColor = [System.Drawing.Color]::White
     $ruta.BorderStyle = 'FixedSingle'
     $ruta.Font = Get-FuenteMarca -Tamano 10
@@ -1394,7 +1607,7 @@ function New-FormularioPrincipal {
     $botones.Controls.Add($pausar)
     $botones.Controls.Add($accion)
 
-    $colorCarril = [System.Drawing.Color]::FromArgb(48, 48, 48)
+    $colorCarril = $script:ColorCarril
     $etiquetaTotal = New-Object System.Windows.Forms.Label
     $etiquetaTotal.Text = 'Total'
     $etiquetaTotal.Height = 20
@@ -1432,15 +1645,19 @@ function New-FormularioPrincipal {
     $estado.Font = Get-FuenteMarca -Tamano 9
     $estado.Padding = New-Object System.Windows.Forms.Padding(4, 2, 0, 0)
 
+    $marcoRegistro = New-Object System.Windows.Forms.Panel
+    $marcoRegistro.BackColor = $script:ColorArena
+    $marcoRegistro.Padding = New-Object System.Windows.Forms.Padding(2)
     $registro = New-Object System.Windows.Forms.TextBox
-    $registro.Height = 104
     $registro.Multiline = $true
     $registro.ReadOnly = $true
     $registro.ScrollBars = 'Vertical'
-    $registro.BorderStyle = 'FixedSingle'
-    $registro.BackColor = $script:ColorGris
+    $registro.BorderStyle = 'None'
+    $registro.Dock = 'Fill'
+    $registro.BackColor = $script:ColorCarril
     $registro.ForeColor = [System.Drawing.Color]::White
     $registro.Font = Get-FuenteMarca -Tamano 9
+    $marcoRegistro.Controls.Add($registro)
 
     $pie = New-Object System.Windows.Forms.Label
     $pie.Height = 34
@@ -1450,6 +1667,8 @@ function New-FormularioPrincipal {
     $pie.Font = Get-FuenteMarca -Tamano 9
     $pie.TextAlign = 'MiddleLeft'
 
+    $marcoLista = New-Object System.Windows.Forms.Panel
+    $marcoLista.BackColor = [System.Drawing.Color]::White
     $lista = New-Object System.Windows.Forms.ListView
     $lista.View = 'Details'
     $lista.CheckBoxes = $true
@@ -1462,6 +1681,7 @@ function New-FormularioPrincipal {
     [void]$lista.Columns.Add('Persona', 280)
     [void]$lista.Columns.Add('Estado', 180)
     [void]$lista.Columns.Add('Carpetas', 420)
+    $marcoLista.Controls.Add($lista)
 
     $filaDisco = New-Object System.Windows.Forms.Panel
     $filaDisco.Height = 28
@@ -1488,7 +1708,7 @@ function New-FormularioPrincipal {
     $fuenteEtiqueta.Location = New-Object System.Drawing.Point(12, 36)
     $fuenteDisco = New-Object System.Windows.Forms.TextBox
     $fuenteDisco.Location = New-Object System.Drawing.Point(78, 32)
-    $fuenteDisco.BackColor = $script:ColorGris
+    $fuenteDisco.BackColor = $script:ColorCarril
     $fuenteDisco.ForeColor = [System.Drawing.Color]::White
     $fuenteDisco.BorderStyle = 'FixedSingle'
     $elegirFuente = New-Object System.Windows.Forms.Button
@@ -1502,7 +1722,7 @@ function New-FormularioPrincipal {
     $destinoEtiqueta.ForeColor = [System.Drawing.Color]::White
     $destinoEtiqueta.BackColor = $script:ColorGris
     $destinoDisco = New-Object System.Windows.Forms.TextBox
-    $destinoDisco.BackColor = $script:ColorGris
+    $destinoDisco.BackColor = $script:ColorCarril
     $destinoDisco.ForeColor = [System.Drawing.Color]::White
     $destinoDisco.BorderStyle = 'FixedSingle'
     $elegirDestino = New-Object System.Windows.Forms.Button
@@ -1607,7 +1827,7 @@ function New-FormularioPrincipal {
     $form.Controls.Add($hoja)
     $form.Controls.Add($panelNotas)
     $hoja.SendToBack()
-    $form.Controls.Add($lista)
+    $form.Controls.Add($marcoLista)
     $form.Controls.Add($filaDisco)
     $form.Controls.Add($filaRuta)
     $form.Controls.Add($modo)
@@ -1618,12 +1838,13 @@ function New-FormularioPrincipal {
     $form.Controls.Add($etiquetaArchivo)
     $form.Controls.Add($carrilArchivo)
     $form.Controls.Add($estado)
-    $form.Controls.Add($registro)
+    $form.Controls.Add($marcoRegistro)
     $form.Controls.Add($pie)
 
     $script:ui = @{
         Formulario = $form
         Lista = $lista
+        MarcoLista = $marcoLista
         Ruta = $ruta
         RutaEtiqueta = $etiqueta
         Examinar = $examinar
@@ -1644,6 +1865,7 @@ function New-FormularioPrincipal {
         RellenoArchivo = $rellenoArchivo
         Estado = $estado
         Registro = $registro
+        MarcoRegistro = $marcoRegistro
         Cabecera = $cabecera
         Titulo = $titulo
         Subtitulo = $subtitulo
@@ -1746,7 +1968,17 @@ function New-FormularioPrincipal {
     $discoOpcion.Add_CheckedChanged({
         try { Update-DisposicionVentana } catch { }
     })
+    $lista.Add_ItemCheck({
+        if ($script:ajustandoLista) { return }
+        if (-not $script:enCurso) { return }
+        if ($args.Count -lt 1) { return }
+        $cambio = $args[$args.Count - 1]
+        if ($null -eq $cambio) { return }
+        if ($cambio.NewValue -eq $cambio.CurrentValue) { return }
+        $cambio.NewValue = $cambio.CurrentValue
+    })
     $lista.Add_ItemChecked({
+        if ($script:ajustandoLista -or $script:enCurso) { return }
         try { Update-DisposicionVentana } catch { }
     })
     $sinSuspension.Add_CheckedChanged({
@@ -1879,6 +2111,7 @@ function New-FormularioPrincipal {
     $form.Add_FormClosing({
         if ($script:enCurso) {
             $script:pedidoDetener.Set() | Out-Null
+            try { [MigracionPerfiles.Nativo]::MarcarDetencion() } catch { }
             $_.Cancel = $true
             $script:ui.Estado.Text = 'Deteniendo... cuando termine, ciérralo de nuevo.'
             return

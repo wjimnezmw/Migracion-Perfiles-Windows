@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 
 if (-not $script:VersionHerramienta) {
-    $script:VersionHerramienta = '2.0.8'
+    $script:VersionHerramienta = '2.0.16'
 }
 
 function Test-EsAdministrador {

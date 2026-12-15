@@ -1,6 +1,6 @@
 # Seguridad
 
-Herramienta local de Windows, para un administrador en el equipo. No tiene cuentas, base de datos ni servicio publicado en la red. William Jiménez acepta la versión 2.0.8 el 11 de diciembre de 2026 y responde por la herramienta. Esta nota no certifica la seguridad.
+Herramienta local de Windows, para un administrador en el equipo. No tiene cuentas, base de datos ni servicio publicado en la red. William Jiménez responde por la herramienta. Aceptó la versión 2.0.8 el 11 de diciembre de 2026. La 2.0.11 rodea la lista de personas con una línea blanca. La 2.0.12 mantiene ese gris y las letras blancas mientras la copia está en marcha. La 2.0.13 muestra en verde claro las cuentas que no vienen marcadas. La 2.0.14 avisa en la ventana cuando la copia o la preparación terminó. La 2.0.15 evitaba que la ventana dejara de responder al listar carpetas. La 2.0.16 hace lo mismo al leer los datos de cada persona, antes de copiar. Esta nota no certifica la seguridad.
 
 Nivel de referencia: los controles de OWASP ASVS pensados para una aplicación web con usuarios no se exigen aquí. Autenticación, sesiones, base de datos y API pública: no aplica, porque el programa no los tiene.
 

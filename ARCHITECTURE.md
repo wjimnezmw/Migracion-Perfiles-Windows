@@ -1,6 +1,6 @@
 # Arquitectura
 
-Versión 2.0.8. Herramienta local de Windows. La usa un administrador en el equipo antiguo y, después, en el equipo nuevo. No tiene cuentas propias, ni base de datos, ni servicio publicado en la red.
+Versión 2.0.16. Herramienta local de Windows. La usa un administrador en el equipo antiguo y, después, en el equipo nuevo. No tiene cuentas propias, ni base de datos, ni servicio publicado en la red.
 
 ## Piezas
 

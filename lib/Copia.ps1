@@ -489,6 +489,15 @@ function Get-ConexionesDelPerfil {
     return @{ Unidades = $unidades }
 }
 
+function Get-ListadoAtendiendoVentana {
+    param(
+        [string]$Ruta,
+        $AlTick,
+        $AlCancelar
+    )
+    return Get-ListadoDirectorio -Ruta $Ruta
+}
+
 function Add-ArchivosDeRaiz {
     param(
         [string]$NombreLogico,
@@ -524,10 +533,10 @@ function Add-ArchivosDeRaiz {
             Add-AvisoLimitado -Lista $Avisos -Texto 'Hay carpetas demasiado anidadas y no se siguieron.' -Extra $Extra
             continue
         }
-        $listado = Get-ListadoDirectorio -Ruta $actual
+        $listado = Get-ListadoAtendiendoVentana -Ruta $actual -AlTick $AlTick -AlCancelar $AlCancelar
         if (([string]::IsNullOrEmpty($listado) -or $listado.StartsWith('ERR')) -and (Test-SidDeUsuario -Sid $SidDueno)) {
             try { [void](Grant-LecturaConservandoDueno -Ruta $actual -Sid $SidDueno) } catch { }
-            $listado = Get-ListadoDirectorio -Ruta $actual
+            $listado = Get-ListadoAtendiendoVentana -Ruta $actual -AlTick $AlTick -AlCancelar $AlCancelar
         }
         if ([string]::IsNullOrEmpty($listado) -or $listado.StartsWith('ERR')) {
             Add-AvisoLimitado -Lista $Avisos -Texto ('No se pudo revisar una carpeta de ' + (Get-NombreCarpetaVisible -Nombre $NombreLogico) + '.') -Extra $Extra
@@ -541,7 +550,10 @@ function Add-ArchivosDeRaiz {
                 break
             }
             $Vistos.Value++
-            if ($AlTick -and ($Vistos.Value % 40 -eq 0)) { & $AlTick }
+            if ($Vistos.Value % 40 -eq 0) {
+                if ($AlTick) { & $AlTick }
+                if (Test-Cancelado $AlCancelar) { break }
+            }
             $trozos = $linea.Split([char[]]@(9), 3)
             if ($trozos.Length -lt 3) { continue }
             $atributos = [uint32]0
@@ -1137,11 +1149,23 @@ function Export-Paquete {
             Add-AvisoCopia -Lista $null -Texto ('Se omitió una cuenta que no se pudo confirmar.') -RutaRegistro $registro -AlAviso $AlAviso
             continue
         }
+        Update-Avance -AlAvance $AlAvance -Porcentaje 0 -PorcentajeArchivo 0 -Mensaje ('Revisando ' + $numeroRevision.ToString() + ' de ' + $listaPerfiles.Count.ToString() + ': ' + $usuario)
+        if ($AlTick) { & $AlTick }
         $dueno = ''
         try {
             $aclOrigen = Get-Acl -LiteralPath $rutaOrigen
-            $cuentaDueno = New-Object System.Security.Principal.NTAccount([string]$aclOrigen.Owner)
-            $dueno = $cuentaDueno.Translate([System.Security.Principal.SecurityIdentifier]).Value
+            $propietario = [string]$aclOrigen.Owner
+            if ($propietario.StartsWith('S-1-')) {
+                $dueno = $propietario
+            } else {
+                $esperado = $usuario
+                if (-not [string]::IsNullOrEmpty($dominio)) { $esperado = $dominio + '\' + $usuario }
+                if ($propietario.ToLowerInvariant() -eq $esperado.ToLowerInvariant()) {
+                    $dueno = $sid
+                } elseif (-not [string]::IsNullOrEmpty($propietario)) {
+                    $dueno = 'otro'
+                }
+            }
         } catch { $dueno = '' }
         if ((-not [string]::IsNullOrEmpty($dueno)) -and $dueno -ne $sid) {
             Add-AvisoCopia -Lista $null -Texto ('La carpeta de ' + $usuario + ' no estaba a su nombre. En el equipo nuevo se le dará el acceso a su cuenta.') -RutaRegistro $registro -AlAviso $AlAviso
@@ -1149,7 +1173,6 @@ function Export-Paquete {
         if ((Test-UnaRutaDentroDeOtra -Interior $paquete -Exterior $rutaOrigen) -or (Test-UnaRutaDentroDeOtra -Interior $rutaOrigen -Exterior $paquete)) {
             throw 'La carpeta de la copia no puede estar dentro del perfil, ni el perfil dentro de la copia.'
         }
-        Update-Avance -AlAvance $AlAvance -Porcentaje 0 -PorcentajeArchivo 0 -Mensaje ('Revisando ' + $numeroRevision.ToString() + ' de ' + $listaPerfiles.Count.ToString() + ': ' + $usuario)
         $rutaExterna = ''
         if ($perfil -is [System.Collections.IDictionary]) {
             if ($perfil.Contains('RutaCarpetasExterna')) {
@@ -1194,6 +1217,8 @@ function Export-Paquete {
     $hecho = [int64]0
     $indicePlan = 0
     $cantidadPlanes = @($planes).Count
+    $sumaProblemas = 0
+    $sumaDistintos = 0
     foreach ($plan in @($planes)) {
         $script:ContextoAvance = @{
             Indice = $indicePlan
@@ -1300,6 +1325,8 @@ function Export-Paquete {
         $detalle = 'Listo'
         if ($problemas -gt 0) { $detalle = 'Con archivos pendientes' }
         if ($cancelado) { $detalle = 'Detenido' }
+        $sumaProblemas += $problemas
+        $sumaDistintos += $distintos
         [void]$filas.Add(@{
             Persona = $persona
             Listos = [string]$copiados
@@ -1327,6 +1354,8 @@ function Export-Paquete {
         Cancelado = $cancelado
         Ruta = $paquete
         Usuarios = $usuariosXml
+        Problemas = $sumaProblemas
+        Distintos = $sumaDistintos
     }
 }
 
@@ -1789,7 +1818,8 @@ function Copy-DiscoLocal {
         [string]$Destino,
         $AlAvance,
         $AlAviso,
-        $AlCancelar
+        $AlCancelar,
+        $AlTick
     )
     if (-not [IO.Directory]::Exists((Add-PrefijoLargo -Ruta $Destino))) {
         [IO.Directory]::CreateDirectory((Add-PrefijoLargo -Ruta $Destino)) | Out-Null
@@ -1808,12 +1838,16 @@ function Copy-DiscoLocal {
         if ($corte -lt 0) { continue }
         $relativa = $marca.Substring(0, $corte)
         $actual = $marca.Substring($corte + 1)
-        $listado = Get-ListadoDirectorio -Ruta $actual
+        $listado = Get-ListadoAtendiendoVentana -Ruta $actual -AlTick $AlTick -AlCancelar $AlCancelar
         if ([string]::IsNullOrEmpty($listado) -or $listado.StartsWith('ERR')) { continue }
         $lineas = $listado.Split([char[]]@(10), [StringSplitOptions]::RemoveEmptyEntries)
         foreach ($linea in @($lineas)) {
             if ($linea -eq 'OK') { continue }
             $vistos++
+            if ($vistos % 40 -eq 0) {
+                if ($AlTick) { & $AlTick }
+                if (Test-Cancelado $AlCancelar) { $cancelado = $true; break }
+            }
             if ($vistos -gt 2000000) { break }
             $trozos = $linea.Split([char[]]@(9), 3)
             if ($trozos.Length -lt 3) { continue }

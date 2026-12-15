@@ -1,6 +1,6 @@
 # Qué puede salir mal
 
-Versión 2.0.8. El programa lo ejecuta un administrador en el equipo. No hay otro usuario del programa. Las cuentas, las sesiones y la base de datos no aplican: no existen.
+Versión 2.0.16. El programa lo ejecuta un administrador en el equipo. No hay otro usuario del programa. Las cuentas, las sesiones y la base de datos no aplican: no existen.
 
 | Qué puede pasar | Qué lo frena |
 |---|---|

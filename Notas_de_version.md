@@ -1,6 +1,6 @@
 # Notas de versión
 
-Versión actual del programa: **2.0.8**
+Versión actual del programa: **2.0.16**
 
 La ventana lee este archivo con el botón **Notas de la versión**, abajo a la izquierda. Cada cambio se anota aquí. Para una versión nueva:
 
@@ -16,7 +16,7 @@ La última sección numerada es la que se muestra primero. Una sección sin núm
 - Las versiones **1.0.9 a 1.0.35** se numeraron en el equipo de trabajo. Esta carpeta no conserva una nota por cada número, así que no se inventan.
 - Lo que llegó de ese equipo está reunido en la **1.0.36**.
 - La línea 1 termina en la **1.0.37**: consola oculta, el 11 de diciembre de 2026.
-- La identidad visual abre la línea 2. Lo que antes se había anotado como 1.0.38 pasa a ser la **2.0.1**, y desde ahí sigue hasta la **2.0.8**.
+- La identidad visual abre la línea 2. Lo que antes se había anotado como 1.0.38 pasa a ser la **2.0.1**, y desde ahí sigue hasta la **2.0.16**.
 
 La herramienta sigue siendo una ventana de Windows (WinForms), en español, sin instalaciones ni descargas, para Windows 7 y Windows 11.
 
@@ -145,7 +145,7 @@ La lista de personas, la fila de la ruta, la fila del disco, las barras y el est
 - El comparador, mientras está abierto, solo responde en este equipo y solo si la petición trae la clave de esa ejecución.
 - Ya no autoriza a una página de otro sitio a leer esa respuesta.
 
-## 2.0.8 — 11 de diciembre de 2026 — versión actual
+## 2.0.8 — 11 de diciembre de 2026
 
 - Queda anotada la prueba de la empresa: de Windows 7 a Windows 10 y a Windows 11, con más de cinco perfiles a la vez, el disco y el inventario, en el equipo antiguo y en el nuevo.
 - Quedan escritas la arquitectura, las amenazas, las dependencias y cómo volver a la versión anterior.
@@ -153,6 +153,45 @@ La lista de personas, la fila de la ruta, la fila del disco, las barras y el est
 - William Jiménez acepta esta versión el 11 de diciembre de 2026 y responde por la herramienta.
 - Los archivos comprimidos de respaldo quedan fuera de esta carpeta y no se suben con el proyecto.
 - La carpeta `.mcv` no se sube. Solo aporta la foto de fondo. Sin ella, la barra, la cabecera y el pie quedan en verde noche. El logo sigue en `Logo_MCV.png`.
+
+## 2.0.9 — 11 de diciembre de 2026
+
+- Las cajas de la ruta, la fuente y el destino del disco pasan al gris oscuro de las barras, `#303030`. Así se distinguen del fondo gris. Las letras siguen en blanco.
+
+## 2.0.10 — 11 de diciembre de 2026
+
+- El recuadro de avisos, donde se ve la copia y los errores, queda delimitado: fondo del mismo gris oscuro de las barras y un borde arena.
+
+## 2.0.11 — 11 de diciembre de 2026
+
+- La lista de personas queda rodeada por una línea blanca, para separar las cuentas del fondo gris.
+
+## 2.0.12 — 14 de diciembre de 2026
+
+- Al empezar la copia, la lista de personas sigue en gris con letras blancas. Antes Windows la ponía en blanco y el texto dejaba de verse.
+- Mientras la copia sigue, las marcas de esa lista no se pueden cambiar.
+
+## 2.0.13 — 14 de diciembre de 2026
+
+- Las cuentas que no vienen marcadas se leen en verde claro, del mismo verde del botón Elegir carpeta, aclarado para el fondo gris. El resto de la lista sigue en blanco.
+
+## 2.0.14 — 14 de diciembre de 2026
+
+- Al terminar, en el equipo antiguo y en el nuevo, la barra se queda llena y el estado dice si la copia o la preparación terminó, terminó con avisos o se detuvo.
+- Se abre un aviso con el resultado y suena un aviso de Windows. El inventario, si está marcado, empieza después de cerrar ese aviso.
+- Antes de copiar, el estado dice «Revisando».
+
+## 2.0.15 — 14 de diciembre de 2026
+
+- Al pulsar copiar en el equipo antiguo, el estado pasa a «Revisando» y la ventana sigue respondiendo. Antes se quedaba en «No responde» y no empezaba a copiar.
+- Revisar una carpeta grande ya no llama de vuelta al programa desde el listado. Por eso la ventana no se traba al empezar.
+- El color de la lista, al iniciar la copia, ya no vuelve a disparar las casillas.
+
+## 2.0.16 — 14 de diciembre de 2026 — versión actual
+
+- Al empezar la copia, leer los datos de cada persona ya no deja la ventana en «No responde». Esa lectura sigue en segundo plano y la ventana atiende mientras tanto.
+- Si se pulsa Detener durante esa lectura, la copia se corta.
+- Ábrela con Iniciar.bat. El programa ya no vuelve a lanzar otra ventana de PowerShell escondida: el antivirus del equipo bloqueaba ese archivo y la herramienta no podía arrancar.
 
 ## Lo que conviene tener presente al revisar
 

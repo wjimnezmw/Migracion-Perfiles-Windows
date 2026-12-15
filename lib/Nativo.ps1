@@ -731,6 +731,7 @@ namespace MigracionPerfiles
         public static MarcaLectura Marca;
         public static long EsperadoMarca;
         public static bool PedirDetener;
+        public static int Atenciones;
 
         public static void FijarMarca(MarcaLectura marca, long esperado)
         {
@@ -749,6 +750,26 @@ namespace MigracionPerfiles
             if (Marca == null)
                 return;
             try { Marca(leidos); } catch { }
+        }
+
+        static void AtenderVentana()
+        {
+            Atenciones++;
+            try
+            {
+                System.Reflection.Assembly[] cargados = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < cargados.Length; i++)
+                {
+                    Type tipo = cargados[i].GetType("System.Windows.Forms.Application", false);
+                    if (tipo == null)
+                        continue;
+                    System.Reflection.MethodInfo metodo = tipo.GetMethod("DoEvents", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    if (metodo != null)
+                        metodo.Invoke(null, null);
+                    return;
+                }
+            }
+            catch { }
         }
 
         public static string ListarDirectorio(string ruta)
@@ -781,11 +802,18 @@ namespace MigracionPerfiles
             {
                 List<string> lista = new List<string>();
                 IntPtr buffer = Marshal.AllocHGlobal(262144);
+                int contados = 0;
                 try
                 {
                     int reinicio = 1;
                     while (true)
                     {
+                        if (PedirDetener)
+                            break;
+                        if (contados > 0)
+                            AtenderVentana();
+                        if (PedirDetener)
+                            break;
                         IoEstado io = new IoEstado();
                         int estado = NtQueryDirectoryFile(handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref io, buffer, 262144, 1, 0, IntPtr.Zero, reinicio);
                         reinicio = 0;
@@ -804,7 +832,16 @@ namespace MigracionPerfiles
                                 return "ERR";
                             string nombre = Marshal.PtrToStringUni(SumarPuntero(buffer, offset + 64), largoNombre / 2);
                             if (nombre != "." && nombre != "..")
+                            {
                                 lista.Add(atributos.ToString() + "\t" + tamano.ToString() + "\t" + nombre);
+                                contados++;
+                                if ((contados % 80) == 0)
+                                {
+                                    AtenderVentana();
+                                    if (PedirDetener)
+                                        break;
+                                }
+                            }
                             if (siguiente == 0)
                                 break;
                             offset += siguiente;
@@ -817,7 +854,20 @@ namespace MigracionPerfiles
                 {
                     Marshal.FreeHGlobal(buffer);
                 }
-                return "OK\n" + string.Join("\n", lista.ToArray());
+                StringBuilder unido = new StringBuilder();
+                unido.Append("OK");
+                for (int n = 0; n < lista.Count; n++)
+                {
+                    unido.Append('\n');
+                    unido.Append(lista[n]);
+                    if ((n % 400) == 0)
+                    {
+                        AtenderVentana();
+                        if (PedirDetener)
+                            break;
+                    }
+                }
+                return unido.ToString();
             }
             finally
             {
@@ -1219,8 +1269,18 @@ namespace MigracionPerfiles
                 {
                     byte[] bloque = new byte[1048576];
                     int leidos;
+                    int bloques = 0;
                     while ((leidos = entrada.Read(bloque, 0, bloque.Length)) > 0)
+                    {
                         salida.Write(bloque, 0, leidos);
+                        bloques++;
+                        if ((bloques % 2) == 0)
+                        {
+                            AtenderVentana();
+                            if (PedirDetener)
+                                return "";
+                        }
+                    }
                 }
             }
             finally
@@ -1228,6 +1288,27 @@ namespace MigracionPerfiles
                 if (origen != IntPtr.Zero)
                     CloseHandle(origen);
             }
+            if (PedirDetener)
+                return "";
+            string[] caja = new string[1];
+            System.Threading.Thread hilo = new System.Threading.Thread(delegate()
+            {
+                caja[0] = MontarYLeerCarpetas(temporalCompleta);
+            });
+            hilo.IsBackground = true;
+            hilo.Start();
+            while (hilo.IsAlive)
+            {
+                AtenderVentana();
+                System.Threading.Thread.Sleep(40);
+            }
+            if (caja[0] == null)
+                return "";
+            return caja[0];
+        }
+
+        static string MontarYLeerCarpetas(string temporalCompleta)
+        {
             string montaje = "MPR" + Guid.NewGuid().ToString("N").Substring(0, 12);
             int cargado = RegLoadKey(HkeyUsers, montaje, temporalCompleta);
             if (cargado != 0)

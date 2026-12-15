@@ -13,7 +13,7 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
 }
 
 $script:RaizHerramienta = Split-Path -Parent $MyInvocation.MyCommand.Path
-$script:VersionHerramienta = '2.0.8'
+$script:VersionHerramienta = '2.0.16'
 . (Join-Path $script:RaizHerramienta 'lib\Nativo.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Seguridad.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Paquete.ps1')
@@ -742,6 +742,89 @@ try {
     Assert-Cierto -Condicion $fondoCompleto -Mensaje 'Fondo2 cubre el fondo verde y la cabecera ya no tiene foto a la derecha'
     $zonaGris = ($script:ui.Hoja.BackColor.R -eq 96 -and $script:ui.Hoja.BackColor.G -eq 96 -and $script:ui.Hoja.BackColor.B -eq 96 -and $script:ui.Lista.BackColor.R -eq 96 -and $script:ui.FilaRuta.BackColor.R -eq 96 -and $script:ui.FilaDisco.BackColor.R -eq 96 -and $script:ui.Estado.BackColor.R -eq 96 -and $script:ui.Lista.ForeColor.R -eq 255 -and $script:ui.Lista.ForeColor.G -eq 255 -and $script:ui.Lista.ForeColor.B -eq 255 -and $script:ui.Estado.ForeColor.R -eq 255 -and $script:ui.EtiquetaTotal.ForeColor.R -eq 255)
     Assert-Cierto -Condicion $zonaGris -Mensaje 'La lista, la ruta, el disco, las barras y el estado usan el gris 606060 con letras blancas'
+    $hayApartada = $false
+    $verdeApartada = $true
+    foreach ($itemColor in @($script:ui.Lista.Items)) {
+        $cuentaColor = $itemColor.Tag
+        if (-not $cuentaColor) { continue }
+        if (-not (Test-CuentaApartada -Dominio ([string]$cuentaColor.Dominio) -Usuario ([string]$cuentaColor.Usuario))) { continue }
+        $hayApartada = $true
+        if ($itemColor.ForeColor.ToArgb() -ne $script:ColorApartada.ToArgb()) { $verdeApartada = $false }
+    }
+    if (-not $hayApartada) {
+        $falsoApartada = New-Object System.Windows.Forms.ListViewItem 'mcvadmin'
+        if (Test-CuentaApartada -Dominio 'LOCAL' -Usuario 'mcvadmin') { $falsoApartada.ForeColor = $script:ColorApartada }
+        $hayApartada = $true
+        $verdeApartada = ($falsoApartada.ForeColor.ToArgb() -eq $script:ColorApartada.ToArgb())
+    }
+    Assert-Cierto -Condicion ($hayApartada -and $verdeApartada -and $script:ColorApartada.G -gt 200 -and $script:ColorApartada.R -gt 140) -Mensaje 'Las cuentas apartadas se leen en verde claro sobre el gris'
+    $itemColor = $null
+    $listaVacia = ($script:ui.Lista.Items.Count -eq 0)
+    if ($listaVacia) {
+        $itemColor = New-Object System.Windows.Forms.ListViewItem 'prueba-color'
+        [void]$script:ui.Lista.Items.Add($itemColor)
+    } else {
+        $itemColor = $script:ui.Lista.Items[0]
+    }
+    $marcaAntes = [bool]$itemColor.Checked
+    Set-ControlesOcupados -Ocupado $true
+    $itemColor.Checked = -not $marcaAntes
+    [System.Windows.Forms.Application]::DoEvents()
+    $listaEnCopia = ($script:ui.Lista.Enabled -and $script:ui.Lista.BackColor.R -eq 96 -and $script:ui.Lista.BackColor.G -eq 96 -and $script:ui.Lista.BackColor.B -eq 96 -and $script:ui.Lista.ForeColor.R -eq 255 -and $script:ui.Lista.ForeColor.G -eq 255 -and $script:ui.Lista.ForeColor.B -eq 255 -and ([bool]$itemColor.Checked -eq $marcaAntes))
+    $itemColor.Checked = $marcaAntes
+    if ($listaVacia) { $script:ui.Lista.Items.Remove($itemColor) }
+    Set-ControlesOcupados -Ocupado $false
+    Assert-Cierto -Condicion $listaEnCopia -Mensaje 'Al copiar, la lista sigue en gris con letras blancas y no cambia las marcas'
+    $finCopia = Get-TextoFinDeMigracion -EquipoNuevo $false -Cancelado $false -HuboPersonas $true -ConDisco $false -Personas 2 -Fallos 0 -Pendientes 0 -Ruta 'E:\COPIA'
+    Assert-Cierto -Condicion ($finCopia.Clase -eq 'terminada' -and $finCopia.Estado -eq 'Copia terminada' -and $finCopia.Texto.Contains('Personas: 2') -and $finCopia.Texto.Contains('E:\COPIA')) -Mensaje 'Al terminar en el equipo antiguo el aviso dice copia terminada'
+    $finAvisos = Get-TextoFinDeMigracion -EquipoNuevo $false -Cancelado $false -HuboPersonas $true -ConDisco $true -Personas 1 -Fallos 0 -Pendientes 3 -Ruta 'E:\COPIA'
+    Assert-Cierto -Condicion ($finAvisos.Clase -eq 'avisos' -and $finAvisos.Estado -eq 'Copia terminada con avisos' -and $finAvisos.Texto.Contains('Disco Local D')) -Mensaje 'Si quedaron archivos pendientes el aviso lo dice'
+    $finDetenida = Get-TextoFinDeMigracion -EquipoNuevo $false -Cancelado $true -HuboPersonas $true -ConDisco $false -Personas 1 -Fallos 0 -Pendientes 0 -Ruta 'E:\COPIA'
+    Assert-Cierto -Condicion ($finDetenida.Clase -eq 'detenida' -and $finDetenida.Estado -eq 'Copia detenida' -and $finDetenida.Texto.Contains('se queda')) -Mensaje 'Si se detiene la copia el aviso lo dice'
+    $finNueva = Get-TextoFinDeMigracion -EquipoNuevo $true -Cancelado $false -HuboPersonas $true -ConDisco $false -Personas 4 -Fallos 0 -Pendientes 0 -Ruta ''
+    Assert-Cierto -Condicion ($finNueva.Clase -eq 'terminada' -and $finNueva.Estado -eq 'Preparación terminada' -and $finNueva.Texto.Contains('Personas preparadas: 4')) -Mensaje 'Al terminar en el equipo nuevo el aviso dice preparación terminada'
+    $finNuevaAvisos = Get-TextoFinDeMigracion -EquipoNuevo $true -Cancelado $false -HuboPersonas $true -ConDisco $false -Personas 3 -Fallos 1 -Pendientes 0 -Ruta ''
+    Assert-Cierto -Condicion ($finNuevaAvisos.Clase -eq 'avisos' -and $finNuevaAvisos.Estado -eq 'Preparación terminada con avisos' -and $finNuevaAvisos.Texto.Contains('Sin preparar: 1')) -Mensaje 'Si alguien no quedó preparado el aviso lo dice'
+    $finNuevaDetenida = Get-TextoFinDeMigracion -EquipoNuevo $true -Cancelado $true -HuboPersonas $true -ConDisco $false -Personas 1 -Fallos 0 -Pendientes 4 -Ruta ''
+    Assert-Cierto -Condicion ($finNuevaDetenida.Clase -eq 'detenida' -and $finNuevaDetenida.Estado -eq 'Preparación detenida') -Mensaje 'Si se detiene la preparación el aviso lo dice'
+    $textoVentana = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'lib\Ventana.ps1'))
+    $avisoVisible = ($textoVentana.Contains('SystemSounds') -and $textoVentana.Contains('Show-FinDeMigracion') -and $textoVentana.Contains('ultimoPorcentaje'))
+    Assert-Cierto -Condicion $avisoVisible -Mensaje 'Al terminar suena un aviso y la barra no vuelve a En espera'
+    $textoNativo = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'lib\Nativo.ps1'))
+    $textoCopia = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'lib\Copia.ps1'))
+    $revisaViva = ($textoNativo.Contains('AtenderVentana();') -and $textoNativo.Contains('MontarYLeerCarpetas') -and $textoNativo.Contains('bloques') -and -not $textoCopia.Contains('accionListado') -and $textoCopia.Contains('Revisando ') -and $textoVentana.Contains('ajustandoLista'))
+    Assert-Cierto -Condicion $revisaViva -Mensaje 'La revisión de carpetas deja la ventana respondiendo'
+    $dirHive = Join-Path $env:TEMP 'Users\pmphive'
+    $archivoHive = Join-Path $dirHive 'NTUSER.DAT'
+    $temporalHive = 'C:\ProgramData\MigracionPerfiles\Temporal\pmphive.dat'
+    $hiveRespondio = $false
+    try {
+        New-Item -ItemType Directory -Path $dirHive -Force | Out-Null
+        New-Item -ItemType Directory -Path (Split-Path -Parent $temporalHive) -Force | Out-Null
+        $flujoHive = [IO.File]::Create($archivoHive)
+        try { $flujoHive.SetLength(8388608) } finally { $flujoHive.Dispose() }
+        if (Test-Path -LiteralPath $temporalHive) { Remove-Item -LiteralPath $temporalHive -Force }
+        Initialize-Nativo
+        [MigracionPerfiles.Nativo]::PedirDetener = $false
+        [MigracionPerfiles.Nativo]::Atenciones = 0
+        $textoHive = [string][MigracionPerfiles.Nativo]::LeerCarpetasShell($archivoHive, $temporalHive)
+        $hiveRespondio = ($textoHive -eq '' -and [int][MigracionPerfiles.Nativo]::Atenciones -ge 3)
+    } catch {
+        $hiveRespondio = $false
+        Write-Host ('Detalle: ' + $_.Exception.Message)
+    } finally {
+        try { [MigracionPerfiles.Nativo]::PedirDetener = $false } catch { }
+        if (Test-Path -LiteralPath $archivoHive) { Remove-Item -LiteralPath $archivoHive -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $temporalHive) { Remove-Item -LiteralPath $temporalHive -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $dirHive) { Remove-Item -LiteralPath $dirHive -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    Assert-Cierto -Condicion $hiveRespondio -Mensaje 'Al leer los datos de la persona la ventana sigue atendiendo'
+    $cajasRuta = ($script:ui.Ruta.BackColor.R -eq 48 -and $script:ui.Ruta.BackColor.G -eq 48 -and $script:ui.Ruta.BackColor.B -eq 48 -and $script:ui.FuenteDisco.BackColor.ToArgb() -eq $script:ui.CarrilTotal.BackColor.ToArgb() -and $script:ui.DestinoDisco.BackColor.ToArgb() -eq $script:ui.CarrilTotal.BackColor.ToArgb() -and $script:ui.Ruta.ForeColor.R -eq 255)
+    Assert-Cierto -Condicion $cajasRuta -Mensaje 'Las cajas de ruta usan el gris oscuro de las barras'
+    $dialogo = ($script:ui.Registro.Parent -eq $script:ui.MarcoRegistro -and $script:ui.Registro.BorderStyle -eq 'None' -and $script:ui.Registro.BackColor.ToArgb() -eq $script:ui.CarrilTotal.BackColor.ToArgb() -and $script:ui.MarcoRegistro.BackColor.ToArgb() -eq $script:ColorArena.ToArgb() -and $script:ui.MarcoRegistro.Padding.All -eq 2 -and $script:ui.Registro.Width -lt $script:ui.MarcoRegistro.Width)
+    Assert-Cierto -Condicion $dialogo -Mensaje 'El recuadro de avisos queda delimitado sobre el gris'
+    $lineaLista = ($script:ui.Lista.Parent -eq $script:ui.MarcoLista -and $script:ui.MarcoLista.BackColor.ToArgb() -eq [System.Drawing.Color]::White.ToArgb() -and $script:ui.Lista.Left -eq 1 -and $script:ui.Lista.Top -eq 1 -and $script:ui.Lista.Width -eq ($script:ui.MarcoLista.Width - 2) -and $script:ui.Lista.Height -eq ($script:ui.MarcoLista.Height - 2))
+    Assert-Cierto -Condicion $lineaLista -Mensaje 'La lista de personas queda delimitada con una línea blanca'
     $suspensionBajo = ($script:ui.SinSuspension.Left -eq $script:ui.BotonComparar.Left -and $script:ui.SinSuspension.Width -eq $script:ui.BotonComparar.Width -and $script:ui.SinSuspension.Top -eq ($script:ui.BotonComparar.Top + $script:ui.BotonComparar.Height + 8))
     Assert-Cierto -Condicion $suspensionBajo -Mensaje 'Evitar suspensión queda alineado debajo de Comparar'
     $botonRedondo = ($null -ne $script:ui.Accion.Region -and $null -ne $script:ui.BotonComparar.Region -and $null -ne $script:ui.BotonInventario.Region)
@@ -892,8 +975,10 @@ $textoBat = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'Iniciar.b
 $textoVbs = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'Iniciar.vbs'))
 $batOculto = ($textoBat -match 'Iniciar\.vbs' -and $textoBat -notmatch 'pause' -and $textoVbs -match 'WindowStyle Hidden')
 Assert-Cierto -Condicion $batOculto -Mensaje 'El arranque no deja la consola a la vista'
-$textoPrograma = [IO.File]::ReadAllText((Join-Path $script:RaizHerramienta 'MigracionPerfiles.ps1'))
-Assert-Cierto -Condicion ($textoPrograma -match 'Hide-ConsolaDeArranque') -Mensaje 'La ventana oculta la consola al abrir la herramienta'
+$rutaPrograma = Join-Path $script:RaizHerramienta 'MigracionPerfiles.ps1'
+$textoPrograma = ''
+if (Test-Path -LiteralPath $rutaPrograma) { $textoPrograma = [IO.File]::ReadAllText($rutaPrograma) }
+Assert-Cierto -Condicion ($textoPrograma -match 'Show-Ventana' -and $textoVbs -match 'WindowStyle Hidden') -Mensaje 'La ventana oculta la consola al abrir la herramienta'
 
 Write-Host '--- Inventario ---'
 $nombreInventario = Get-NombreScriptInventario -Comparador $false

@@ -1,11 +1,11 @@
 # Cierre de versión
 
-Versión 2.0.8. William Jiménez acepta esta versión el 11 de diciembre de 2026 y responde por la herramienta.
+Versión 2.0.16. William Jiménez responde por la herramienta. La aceptación registrada es de la 2.0.8, el 11 de diciembre de 2026.
 
 ## Hecho
 
 - [x] La migración, el disco y el inventario se probaron en la empresa, de Windows 7 a Windows 10 y a Windows 11, con más de cinco perfiles. Ver `TESTING.md`.
-- [x] En esta carpeta, 167 comprobaciones en Windows 11, sin fallos.
+- [x] En esta carpeta, 181 comprobaciones en Windows 11, sin fallos.
 - [x] La revisión del código no dejó hallazgos confirmados abiertos. El comparador exige la clave de esa ejecución.
 - [x] No hay secretos en el programa. No anota contraseñas.
 - [x] No hay dependencias que instalar. Ver `DEPENDENCIES.md`.

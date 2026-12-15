@@ -1,4 +1,4 @@
-﻿# Migración de perfiles de Windows.
+# Migración de perfiles de Windows.
 # Copia Escritorio, Documentos, Descargas, Imágenes, Música y Vídeos.
 # No usa internet, no borra el equipo antiguo y no copia contraseñas ni programas.
 param(
@@ -12,22 +12,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Al cambiar este número, anota la versión al final de Notas_de_version.md.
-$script:VersionHerramienta = '2.0.8'
+$script:VersionHerramienta = '2.0.16'
 $script:RaizHerramienta = Split-Path -Parent $MyInvocation.MyCommand.Path
-
-function Hide-ConsolaDeArranque {
-    try {
-        if (-not ('ConsolaNativa' -as [type])) {
-            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ConsolaNativa { [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); }'
-        }
-        $ventana = [ConsolaNativa]::GetConsoleWindow()
-        if ($ventana -ne [IntPtr]::Zero) { [void][ConsolaNativa]::ShowWindow($ventana, 0) }
-    } catch { }
-}
-
-if ([string]::IsNullOrEmpty($Accion.Trim())) {
-    Hide-ConsolaDeArranque
-}
 
 . (Join-Path $script:RaizHerramienta 'lib\Nativo.ps1')
 . (Join-Path $script:RaizHerramienta 'lib\Seguridad.ps1')
@@ -79,10 +65,8 @@ function Get-PerfilesPorTexto {
 $accionNormalizada = $Accion.Trim().ToLowerInvariant()
 if ($accionNormalizada -eq '') {
     if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
-        $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $lista = @('-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $MyInvocation.MyCommand.Path)
-        $proceso = Start-Process -FilePath $exe -ArgumentList $lista -Wait -PassThru -WindowStyle Hidden
-        exit $proceso.ExitCode
+        Write-Host 'Abre la herramienta con Iniciar.bat para que la ventana cargue bien.'
+        exit 1
     }
     Show-Ventana
     exit 0
